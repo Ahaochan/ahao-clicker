@@ -2,6 +2,11 @@
 
 更新日期：2026-11-27。
 
+## 已完成：修复 v13_overlay_resize 尺寸记忆前置条件冲突
+
+- [x] 在 `MvpAcceptance.overlayResize` 开始处清空历史 `timedOverlaySize` / `multiOverlaySize` 记忆，并在末尾“运行中冻结缩放”步骤重开多点浮窗前清掉前序测试保存的最大化尺寸、改为非遮挡的 `(+80, +100)` 缩放面板后执行启停验证。
+- [x] 在 API 37 模拟器验证 `v12_multipoint_overlay`、`v13_overlay_resize` 与 `v15_overlay_size_memory` 全数通过并完成全量构建与 Lint 检查，更新 `VERIFICATION.md` 后清理测试组件并关闭模拟器。
+
 ## 已完成：优化网络校时稳定性与定时主线程开销
 
 - [x] TDD 先覆盖同源高 RTT 毛刺不覆盖低 RTT 锚点、冷启动毛刺恢复、短窗突发择优、真实时钟步进/长期老化切换，以及本地端延迟抖动注入测试并确认旧版 RED 失败（`ClockDriftTest` 3 项新增单测失败，`v25_sync_spike_protection` 547 ms 延迟导致参考偏移 649 ms）。

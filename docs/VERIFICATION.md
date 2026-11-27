@@ -2,6 +2,11 @@
 
 更新日期：2026-11-27。下方保留此前 MVP、真机与性能历史记录。
 
+## 修复 v13_overlay_resize 尺寸记忆前置条件冲突（2026-11-27）
+
+- **原因与修复**：`v13_overlay_resize` 最初在“浮窗尺寸仅单次会话有效”时期编写，测试在末尾将多点控制条放大到最大化 `(888x2040)` 并关闭后直接重开且未清理已接入的 `multiOverlaySize` 持久化偏好，导致恢复出的最大化控制条覆盖默认中心点 `(540, 1200)` 而触发既有防遮挡拦截。现已按“测试前置条件过期”方案在 `MvpAcceptance.overlayResize` 开头清除历史 `timedOverlaySize` / `multiOverlaySize`，并在最后一段重开测试“运行中锁定缩放”前清除最大化记忆且先执行 `(+80, +100)` 非遮挡缩放再启停。
+- **验证结果**：JDK 17、D 盘缓存运行 `.\scripts\build.ps1 -Action check` 与 `git diff --check` 通过；API 37 模拟器（`emulator-5554`）连跑 `v12_multipoint_overlay`（`25064 ms`）、`v13_overlay_resize`（`12818 ms`，单点初始 `[32,147,630,462]`、多点初始 `[32,147,714,336]`、双角缩放/最小/最大系统栏边界/运行冻结缩放与停止均通过）、`v15_overlay_size_memory`（`8799 ms`，验证持久化重开与横屏裁切保留不覆盖）全数通过；测试结束后已恢复普通 Debug 包、卸载测试组件并关闭模拟器。证据保留于 `.tools/sync-optimization-20261127/`。
+
 ## 网络校时毛刺过滤与定时主线程/IPC 优化（2026-11-27）
 
 - **问题与优化内容**：针对长时间外网校时偶发高 RTT（如既有精度记录中的 `465 ms` 毛刺）拉偏时间参考，以及非 JD GET 来源把首次 DNS/TCP/TLS 建连计入 RTT 的问题，在 `core` 的 `SyncedTime` 为同一来源新增 8 样本 `minRtt` 滑窗异常检测与 `200 ppm` 老化不确定度上界择优，并新增 `acceptAtReceipt` 让 NTP `networkRoundTripMillis` 参与同源过滤（保持高 RTT 有效样本不置来源失败，正常 RTT 下允许冷启动纠正与真实时钟步进）；在 `TimeSyncManager` 将 `client.connect()` 建连后计时扩展到全部 HTTPS 请求并复用单一 `SecureRandom`；在 `ClickService` 缓存系统服务句柄并去掉定时巡检/状态查询中的 `listOf` 临时集合分配；提取共享 `overlayDragBounds` 让 `TimedOverlay` 与 `MultiPointOverlay` 仅在 `ACTION_DOWN` 计算安全边界而非在 `ACTION_MOVE` 逐帧查询窗口度量。

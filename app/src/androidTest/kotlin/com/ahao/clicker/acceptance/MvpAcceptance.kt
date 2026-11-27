@@ -2246,6 +2246,7 @@ class MvpAcceptance : Instrumentation() {
 
     private fun overlayResize() {
         showTarget(); receipt("reset")
+        SettingsStore(targetContext).save(mapOf("timedOverlaySize" to "", "multiOverlaySize" to ""))
         fun panel(): View = WindowInspector.getGlobalWindowViews().first { root ->
             descendants(root).any { it.id == R.id.resize_bottom_right && it.isShown }
         }
@@ -2341,10 +2342,12 @@ class MvpAcceptance : Instrumentation() {
                 it.id == R.id.resize_bottom_right && it.isShown } }; closed }
         }
         ui {
-            SettingsStore(targetContext).save(mapOf("multiPoints" to "540.0,1200.0,10000", "multiPointDisplay" to displayKey(targetContext)))
+            SettingsStore(targetContext).save(mapOf("multiOverlaySize" to "",
+                "multiPoints" to "540.0,1200.0,10000", "multiPointDisplay" to displayKey(targetContext)))
             ClickService.current!!.showMultiPointOverlay()
         }
         Thread.sleep(400)
+        resize(R.id.resize_bottom_right, 80, 100)
         overlayButton(R.string.auto_click_start)
         await("Multi loop not waiting") { phase() == RunPhase.WAITING }
         val running = bounds()
