@@ -260,7 +260,26 @@ class MvpAcceptance : Instrumentation() {
         } else startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
         await("Main activity did not receive focus") { activity.hasWindowFocus() }
     }
-    private fun receipt(method: String = "state") = checkNotNull(targetContext.contentResolver.call(target, method, null, null))
+    private fun receipt(method: String = "state"): Bundle = try {
+        checkNotNull(targetContext.contentResolver.call(target, method, null, null))
+    } catch (error: IllegalArgumentException) {
+        if (!physical) throw error
+        val output = shell("content call --uri $target --method $method --arg shell_json")
+        val match = Regex("b64=([A-Za-z0-9+/=]+)").find(output)
+            ?: throw IllegalStateException("Unexpected shell receipt output: $output", error)
+        val json = JSONObject(String(android.util.Base64.decode(match.groupValues[1], android.util.Base64.DEFAULT)))
+        Bundle().apply {
+            for (key in json.keys()) {
+                when (val value = json.get(key)) {
+                    is JSONArray -> putIntArray(key, IntArray(value.length()) { value.getInt(it) })
+                    is Boolean -> putBoolean(key, value)
+                    is Int -> putInt(key, value)
+                    is Long -> putInt(key, value.toInt())
+                    is String -> putString(key, value)
+                }
+            }
+        }
+    }
     private fun events() = JSONArray(receipt().getString("events", "[]"))
     private fun count() = receipt().getInt("count")
     private fun point(name: String) = checkNotNull(receipt().getIntArray(name))

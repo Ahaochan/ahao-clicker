@@ -5,7 +5,8 @@
 ## 已完成：修复 v13_overlay_resize 尺寸记忆前置条件冲突
 
 - [x] 在 `MvpAcceptance.overlayResize` 开始处清空历史 `timedOverlaySize` / `multiOverlaySize` 记忆，并在末尾“运行中冻结缩放”步骤重开多点浮窗前清掉前序测试保存的最大化尺寸、改为非遮挡的 `(+80, +100)` 缩放面板后执行启停验证。
-- [x] 在 API 37 模拟器验证 `v12_multipoint_overlay`、`v13_overlay_resize` 与 `v15_overlay_size_memory` 全数通过并完成全量构建与 Lint 检查，更新 `VERIFICATION.md` 后清理测试组件并关闭模拟器。
+- [x] 为兼容小米真机跳过 `install --force-queryable` 导致的跨包 `ContentProvider` 不可见，仅在测试接收端 `ReceiptProvider` 与 `MvpAcceptance.receipt()` 的 `physical` 异常分支补充经 `shell("content call ...")` 获取 JSON 回执的测试通道（不改正式包清单与模拟器直连路径）。
+- [x] 在 API 37 模拟器（`v12_multipoint_overlay`、`v13_overlay_resize`、`v15_overlay_size_memory`）与小米真机 `RK5HHUHICYT45DTK`（`v13_overlay_resize`）验证全数通过并完成全量构建与 Lint 检查，更新 `VERIFICATION.md` 后清理测试组件与模拟器。
 
 ## 已完成：优化网络校时稳定性与定时主线程开销
 

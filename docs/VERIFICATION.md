@@ -4,8 +4,11 @@
 
 ## 修复 v13_overlay_resize 尺寸记忆前置条件冲突（2026-11-27）
 
-- **原因与修复**：`v13_overlay_resize` 最初在“浮窗尺寸仅单次会话有效”时期编写，测试在末尾将多点控制条放大到最大化 `(888x2040)` 并关闭后直接重开且未清理已接入的 `multiOverlaySize` 持久化偏好，导致恢复出的最大化控制条覆盖默认中心点 `(540, 1200)` 而触发既有防遮挡拦截。现已按“测试前置条件过期”方案在 `MvpAcceptance.overlayResize` 开头清除历史 `timedOverlaySize` / `multiOverlaySize`，并在最后一段重开测试“运行中锁定缩放”前清除最大化记忆且先执行 `(+80, +100)` 非遮挡缩放再启停。
-- **验证结果**：JDK 17、D 盘缓存运行 `.\scripts\build.ps1 -Action check` 与 `git diff --check` 通过；API 37 模拟器（`emulator-5554`）连跑 `v12_multipoint_overlay`（`25064 ms`）、`v13_overlay_resize`（`12818 ms`，单点初始 `[32,147,630,462]`、多点初始 `[32,147,714,336]`、双角缩放/最小/最大系统栏边界/运行冻结缩放与停止均通过）、`v15_overlay_size_memory`（`8799 ms`，验证持久化重开与横屏裁切保留不覆盖）全数通过；测试结束后已恢复普通 Debug 包、卸载测试组件并关闭模拟器。证据保留于 `.tools/sync-optimization-20261127/`。
+- **原因与修复**：`v13_overlay_resize` 最初在“浮窗尺寸仅单次会话有效”时期编写，测试在末尾将多点控制条放大到最大化 `(888x2040)` 并关闭后直接重开且未清理已接入的 `multiOverlaySize` 持久化偏好，导致恢复出的最大化控制条覆盖默认中心点 `(540, 1200)` 而触发既有防遮挡拦截。现已按“测试前置条件过期”方案在 `MvpAcceptance.overlayResize` 开头清除历史 `timedOverlaySize` / `multiOverlaySize`，并在最后一段重开测试“运行中锁定缩放”前清除最大化记忆且先执行 `(+80, +100)` 非遮挡缩放再启停；另为通过真机跨包查询限制，仅在 `ReceiptProvider` 与 `MvpAcceptance.receipt()` 的 `physical` 异常分支增加 `shell("content call ...")` 回执通道，不影响正式包清单与模拟器默认路径。
+- **验证结果**：
+  - JDK 17、D 盘缓存运行 `.\scripts\build.ps1 -Action check`、`acceptance-target` 检查与 `git diff --check` 通过。
+  - **API 37 模拟器（`emulator-5554`）**：连跑 `v12_multipoint_overlay`（`25064 ms`）、`v13_overlay_resize`（`12818 ms`，单点初始 `[32,147,630,462]`、多点初始 `[32,147,714,336]`、双角缩放/最小/最大系统栏边界/运行冻结缩放与停止均通过）、`v15_overlay_size_memory`（`8799 ms`，验证持久化重开与横屏裁切保留不覆盖）全数通过；结束后恢复普通 Debug 包、卸载测试组件并关闭模拟器。
+  - **小米真机（`RK5HHUHICYT45DTK`，Xiaomi `25060RK16C`，Android 16 / SDK 36）**：`v13_overlay_resize` 通过（`13686 ms`，单点 `[39,182,780,572]`→最大 `[199,332,1081,2287]`，多点 `[39,182,884,416]`→最大 `[199,332,1081,2287]`，双角放大缩小、所有控件完整可见、系统栏避让、无误触点击、运行中锁定缩放与停止可达均通过）；完成后已卸载两个临时测试包并核对真机正式 Debug 包哈希与原有配置一致、无障碍服务保持启用。证据保留于 `.tools/sync-optimization-20261127/`。
 
 ## 网络校时毛刺过滤与定时主线程/IPC 优化（2026-11-27）
 
