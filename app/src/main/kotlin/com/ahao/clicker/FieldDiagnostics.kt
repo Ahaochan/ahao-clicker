@@ -1,6 +1,7 @@
 package com.ahao.clicker
 
 import android.app.Application
+import android.content.Context
 import android.os.Debug
 import android.os.Looper
 import android.os.Process
@@ -14,82 +15,173 @@ import com.ahao.clicker.core.TimingObserver
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.UUID
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLongArray
 
-/** Automatic capture in the dedicated diagnosis APK. Persistence and sampling stay on one worker. */
+/** Optional local offline diagnostics built into all APKs. Persistence and sampling stay on one worker. */
 internal object FieldDiagnostics {
-    enum class Status { STARTING, ACTIVE, ERROR }
+    enum class Status { OFF, STARTING, ACTIVE, ERROR }
     data class Display(val status: Status, val usage: FieldJournalUsage? = null)
     private const val FLUSH = 5_000L
     private const val SAMPLE = 60_000L
     private const val CAPACITY = 512
     private const val SYNC_FIELDS = 5
+    private val lock = Any()
+    private var appContext: Application? = null
     private var worker: ScheduledThreadPoolExecutor? = null
-    private lateinit var directory: File
-    private lateinit var marker: AtomicFile
+    private var scheduled: ScheduledFuture<*>? = null
+    private var generation = 0L
+    private var starting = false
     @Volatile private var session: Session? = null
-    @Volatile var display = Display(Status.STARTING)
+    @Volatile var display = Display(Status.OFF)
         private set
     val enabled get() = session != null
 
     fun initialize(app: Application) {
-        if (!BuildConfig.FIELD_DIAGNOSTICS) return
-        val executor = ScheduledThreadPoolExecutor(1) { action ->
-            Thread({ runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }; action.run() }, "field-diagnostics")
-        }.apply { setKeepAliveTime(15, TimeUnit.SECONDS); allowCoreThreadTimeOut(true) }
-        worker = executor
-        executor.execute { safely {
-            directory = app.noBackupFilesDir.resolve("field-diagnostics")
-            marker = AtomicFile(directory.resolve("active.tsv"))
-            val saved = try { marker.readFully().decodeToString().trimEnd().split('\t') }
-                catch (_: FileNotFoundException) { emptyList() }
-            val started = saved.getOrNull(1)?.toLongOrNull()
-            if (started != null) {
-                start(saved[0], started, resumed = true)
-            } else {
-                start(UUID.randomUUID().toString(), System.currentTimeMillis(), resumed = false)
+        val token: Long
+        synchronized(lock) {
+            appContext = app
+            if (SettingsStore(app).fieldDiagnosticsEnabled()) {
+                startLocked(app)
+                return
             }
-        } }
-    }
-
-    private fun start(id: String, started: Long, resumed: Boolean) {
-        check(directory.isDirectory || directory.mkdirs())
-        val current = Session(id, directory)
-        if (!resumed) {
-            val output = marker.startWrite()
-            try {
-                output.write("$id\t$started\n".toByteArray(Charsets.UTF_8))
-                marker.finishWrite(output)
-            } catch (error: Exception) { marker.failWrite(output); throw error }
+            token = ++generation
+            scheduled?.cancel(false)
+            scheduled = null
+            session = null
+            starting = false
+            TimingObservation.fieldObserver = null
+            display = Display(Status.OFF)
         }
-        current.journal.append(listOf(current.line(Event(if (resumed) "capture_resume" else "capture_start",
-            SystemClock.elapsedRealtime(), System.currentTimeMillis(), SystemClock.uptimeMillis()))))
-        session = current
-        TimingObservation.fieldObserver = TimingObserver(::timing)
-        display = Display(Status.ACTIVE, current.journal.usage())
-        cycle(current)
+        val dir = diagnosticsDir(app)
+        if (dir.isDirectory) {
+            ensureWorker().execute {
+                val usage = runCatching { FieldJournal(dir).usage() }.getOrNull()
+                synchronized(lock) {
+                    if (token == generation && session == null && !starting) display = Display(Status.OFF, usage)
+                }
+            }
+        }
     }
 
-    private fun cycle(current: Session) {
+    fun setEnabled(context: Context, enabled: Boolean) {
+        val app = (context.applicationContext as? Application) ?: appContext
+        if (enabled) {
+            checkNotNull(app) { "Missing application context for diagnostics" }
+            synchronized(lock) { startLocked(app) }
+            return
+        }
+        TimingObservation.fieldObserver = null
+        val previous: Session?
+        val token: Long
+        val activeWorker: ScheduledThreadPoolExecutor?
+        synchronized(lock) {
+            starting = false
+            token = ++generation
+            scheduled?.cancel(false)
+            scheduled = null
+            previous = session
+            session = null
+            display = Display(Status.OFF, display.usage)
+            activeWorker = if (previous != null) worker else null
+        }
+        if (previous == null) return
+        activeWorker?.execute {
+            runCatching {
+                previous.offer("capture_stop")
+                flush(previous, token, updateActiveDisplay = false)
+                val finalUsage = previous.journal.usage()
+                synchronized(lock) {
+                    if (token == generation && session == null && !starting) {
+                        display = Display(Status.OFF, finalUsage)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun diagnosticsDir(context: Context): File = context.noBackupFilesDir.resolve("field-diagnostics")
+
+    private fun ensureWorker(): ScheduledThreadPoolExecutor = synchronized(lock) {
+        worker ?: ScheduledThreadPoolExecutor(1) { action ->
+            Thread({ runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }; action.run() }, "field-diagnostics")
+        }.apply { setKeepAliveTime(15, TimeUnit.SECONDS); allowCoreThreadTimeOut(true) }.also { worker = it }
+    }
+
+    private fun startLocked(app: Application) {
+        if (session != null || starting) return
+        starting = true
+        val token = ++generation
+        val dir = diagnosticsDir(app)
+        display = Display(Status.STARTING, display.usage)
+        ensureWorker().execute {
+            safely(token) {
+                synchronized(lock) { if (token != generation) return@safely }
+                val markerFile = AtomicFile(dir.resolve("active.tsv"))
+                val saved = try { markerFile.readFully().decodeToString().trimEnd().split('\t') }
+                    catch (_: FileNotFoundException) { emptyList() }
+                val started = saved.getOrNull(1)?.toLongOrNull()
+                val id = if (started != null) saved[0] else UUID.randomUUID().toString()
+                val resumed = started != null
+                check(dir.isDirectory || dir.mkdirs())
+                val current = Session(id, dir)
+                if (!resumed) {
+                    val timestamp = System.currentTimeMillis()
+                    val output = markerFile.startWrite()
+                    try {
+                        output.write("$id\t$timestamp\n".toByteArray(Charsets.UTF_8))
+                        markerFile.finishWrite(output)
+                    } catch (error: Exception) { markerFile.failWrite(output); throw error }
+                }
+                current.journal.append(listOf(current.line(Event(if (resumed) "capture_resume" else "capture_start",
+                    SystemClock.elapsedRealtime(), System.currentTimeMillis(), SystemClock.uptimeMillis()))))
+                val initialUsage = current.journal.usage()
+                synchronized(lock) {
+                    if (token != generation) return@safely
+                    session = current
+                    starting = false
+                    TimingObservation.fieldObserver = TimingObserver(::timing)
+                    display = Display(Status.ACTIVE, initialUsage)
+                    cycleLocked(current, token)
+                }
+            }
+        }
+    }
+
+    private fun cycle(current: Session, token: Long) {
         val now = SystemClock.elapsedRealtime()
         if (now - current.deadline !in -500L..300L) {
             if (now >= current.nextSample) {
                 sample(current, now)
                 current.nextSample = now + SAMPLE
             }
-            flush(current)
+            flush(current, token, updateActiveDisplay = true)
         }
-        worker?.schedule({ if (session === current) safely { cycle(current) } }, FLUSH, TimeUnit.MILLISECONDS)
+        synchronized(lock) {
+            if (session === current && token == generation) cycleLocked(current, token)
+        }
     }
 
-    private fun safely(action: () -> Unit) {
+    private fun cycleLocked(current: Session, token: Long) {
+        scheduled = worker?.schedule({
+            if (session === current && token == generation) safely(token) { cycle(current, token) }
+        }, FLUSH, TimeUnit.MILLISECONDS)
+    }
+
+    private fun safely(token: Long, action: () -> Unit) {
         try { action() } catch (error: Exception) {
-            session = null
             TimingObservation.fieldObserver = null
-            display = Display(Status.ERROR)
+            synchronized(lock) {
+                if (token != generation) return
+                starting = false
+                scheduled?.cancel(false)
+                scheduled = null
+                session = null
+                display = Display(Status.ERROR, display.usage)
+            }
             Log.w("AhaoFieldDiag", "Capture stopped: ${error.javaClass.simpleName}")
         }
     }
@@ -125,14 +217,19 @@ internal object FieldDiagnostics {
         }
     }
 
-    private fun flush(current: Session) {
+    private fun flush(current: Session, token: Long, updateActiveDisplay: Boolean) {
         val lines = ArrayList<String>()
         for (index in 0 until CAPACITY) lines.add(current.line(current.events.poll() ?: break))
         val lost = current.events.takeDropped()
         if (lost > 0) lines.add(current.line(Event("queue_drop", SystemClock.elapsedRealtime(), lost)))
         if (lines.isEmpty()) return
         current.journal.append(lines)
-        display = Display(Status.ACTIVE, current.journal.usage())
+        if (updateActiveDisplay) {
+            val updated = current.journal.usage()
+            synchronized(lock) {
+                if (token == generation && session === current) display = Display(Status.ACTIVE, updated)
+            }
+        }
     }
 
     fun record(name: String, a: Long = 0, b: Long = 0, c: Long = 0, d: Long = 0) {

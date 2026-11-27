@@ -70,4 +70,14 @@ class FieldJournalTest {
         FieldJournal(dir, 50).append(listOf("resumed"))
         assertEquals(listOf("first", "resumed"), current.readLines())
     }
+
+    @Test fun `diagnostic preference defaults to build flag and preserves explicit toggle`() {
+        assertFalse(FieldDiagnosticsPreference.resolve("", buildDefault = false))
+        assertTrue(FieldDiagnosticsPreference.resolve("", buildDefault = true))
+        val enabled = FieldDiagnosticsPreference.encode(true)
+        val disabled = FieldDiagnosticsPreference.encode(false)
+        assertNotEquals(enabled, disabled)
+        assertTrue(FieldDiagnosticsPreference.resolve(enabled, buildDefault = false))
+        assertFalse(FieldDiagnosticsPreference.resolve(disabled, buildDefault = true))
+    }
 }

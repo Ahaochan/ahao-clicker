@@ -15,6 +15,10 @@ class SettingsStore(context: Context) {
     internal fun saveSourceOrder(order: List<BuiltinTimeSource>) = save(mapOf("sourceOrder" to SourceOrder.encode(order)))
     internal fun overlaySize(kind: OverlayPanelKind): OverlaySize? = OverlaySize.decode(get(kind.sizeKey))
     internal fun saveOverlaySize(kind: OverlayPanelKind, size: OverlaySize) = save(mapOf(kind.sizeKey to size.encode()))
+    fun fieldDiagnosticsEnabled(): Boolean =
+        FieldDiagnosticsPreference.resolve(get(FieldDiagnosticsPreference.KEY), BuildConfig.FIELD_DIAGNOSTICS)
+    fun setFieldDiagnosticsEnabled(enabled: Boolean) =
+        save(mapOf(FieldDiagnosticsPreference.KEY to FieldDiagnosticsPreference.encode(enabled)))
     fun timedDefault(now: Long): Long = TriggerTimeDefaults.seed(now, get("triggerMinuteMillis"), ZoneId.systemDefault())
     fun saveTimedTarget(target: Long) = save(mapOf("target" to target.toString(),
         "triggerMinuteMillis" to TriggerTimeDefaults.remember(target, ZoneId.systemDefault())))

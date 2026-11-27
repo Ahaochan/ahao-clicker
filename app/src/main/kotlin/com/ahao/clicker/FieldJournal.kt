@@ -8,6 +8,16 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+internal object FieldDiagnosticsPreference {
+    const val KEY = "fieldDiagnostics"
+    fun resolve(stored: String, buildDefault: Boolean): Boolean = when (stored) {
+        "1", "true" -> true
+        "0", "false" -> false
+        else -> buildDefault
+    }
+    fun encode(enabled: Boolean): String = if (enabled) "1" else "0"
+}
+
 internal data class FieldJournalUsage(val files: Int, val bytes: Long, val currentBytes: Long,
     val fileLimit: Int, val segmentLimit: Long) {
     val remainingSlots get() = fileLimit - files

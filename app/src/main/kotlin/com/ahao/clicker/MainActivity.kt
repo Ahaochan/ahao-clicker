@@ -33,10 +33,14 @@ class MainActivity : ComponentActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.root.applySafeInsets()
-        if (BuildConfig.FIELD_DIAGNOSTICS) {
-            binding.fieldDiagnostics.visibility = View.VISIBLE
-        }
         val store = SettingsStore(this)
+        binding.fieldDiagnosticsSwitch.isChecked = store.fieldDiagnosticsEnabled()
+        binding.fieldDiagnosticsSwitch.setOnCheckedChangeListener { _, checked ->
+            store.setFieldDiagnosticsEnabled(checked)
+            FieldDiagnostics.setEnabled(this, checked)
+            updateFieldDiagnostics()
+        }
+        updateFieldDiagnostics()
         val settings = TimeSettingsController({ ClickService.current?.hasActiveTask == true },
             store::save, app::refreshTimeSources, { app.syncAllTimes(this, it) },
             { app.timeSources.syncSelected(store.source().intervalMillis) })
@@ -100,25 +104,26 @@ class MainActivity : ComponentActivity() {
     private var shownFieldDiagnostics: FieldDiagnostics.Display? = null
 
     private fun updateFieldDiagnostics() {
-        if (binding.fieldDiagnostics.visibility != View.VISIBLE) return
         val display = FieldDiagnostics.display
         if (display == shownFieldDiagnostics) return
         shownFieldDiagnostics = display
         binding.fieldDiagnostics.setText(when (display.status) {
+            FieldDiagnostics.Status.OFF -> R.string.field_capture_off
             FieldDiagnostics.Status.STARTING -> R.string.field_capture_starting
             FieldDiagnostics.Status.ACTIVE -> R.string.field_capture_active
             FieldDiagnostics.Status.ERROR -> R.string.field_capture_error
         })
-        val usage = display.usage
+        val usage = display.usage?.takeIf { it.files > 0 || display.status == FieldDiagnostics.Status.ACTIVE }
         binding.fieldCapacity.visibility = if (usage == null) View.GONE else View.VISIBLE
         if (usage != null) {
             binding.fieldCapacity.text = getString(R.string.field_capture_capacity, usage.files, usage.fileLimit,
                 formatFieldSize(usage.bytes), usage.fileLimit * usage.segmentLimit / 1_048_576,
                 formatFieldSize(usage.currentBytes), usage.segmentLimit / 1_048_576)
         }
-        val notice = when (usage?.remainingSlots) {
-            0 -> R.string.field_capture_capacity_full
-            1 -> R.string.field_capture_capacity_near
+        val notice = when {
+            usage == null || usage.files == 0 -> null
+            usage.remainingSlots == 0 -> R.string.field_capture_capacity_full
+            usage.remainingSlots == 1 -> R.string.field_capture_capacity_near
             else -> null
         }
         binding.fieldRetentionWarning.visibility = if (notice == null) View.GONE else View.VISIBLE

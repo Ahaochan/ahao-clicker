@@ -2,6 +2,15 @@
 
 更新日期：2026-11-27。下方保留此前 MVP、真机与性能历史记录。
 
+## 将离线诊断作为页面开关放入正式 APK（2026-11-27）
+
+- **改动与设计**：在 `activity_main.xml`“自动点击”页底部新增永久开关 `field_diagnostics_switch`（“记录离线诊断日志”）并默认展示状态文本，暂不增设导出或清空按钮；通过 `FieldDiagnosticsPreference` 与 `SettingsStore` 持久化开关偏好（未显式保存时回落 `BuildConfig.FIELD_DIAGNOSTICS`，故普通 Debug/Release/每日包默认关闭，`-PfieldDiagnostics=true` 构建仍默认开启兼容）；`FieldDiagnostics` 支持运行时随时开启/持久化续采与关闭停采（刷出 `capture_stop` 并保留已有文件容量显示）。
+- **TDD RED 与标准检查**：新增 `FieldJournalTest` 偏好测试首次 RED 失败（51 项完成，1 项失败）；实现后运行 `.\scripts\build.ps1 -Action check` 与 `git diff --check` 全数通过（`:core:test` 96 项、`:app:testDebugUnitTest` 51 项共 147 项单测 0 失败 0 错误；`:app:lintDebug` 0 错误 0 警告 5 Hint；Debug 与 R8 Release 构建成功）。
+- **API 37 模拟器验证（`emulator-5554`）**：
+  - 普通 Debug 包下：`v26_field_diagnostics_toggle` 通过（`623 ms`，验证默认关闭/状态显示/容量隐藏→切换开启/1/10份展示→`Activity.recreate()` 持久保持→切换关闭停止采集、`capture_stop` 与 `v26_probe` 落盘且历史容量保留展示）；`v3_setup_steps`（`2749 ms`）、`v21_interval_on_click_page`（`1760 ms`）通过。
+  - `-PfieldDiagnostics=true` 兼容包下：`v23_field_capture_timed` 单独复测通过（`8678 ms`，自动开启并记录 `fieldTimedEdgesPersisted: true`、目标实际收到 1 次；此前紧接 `v2_landscape_large_font_stop_visible` 失败后连跑曾遇一次 `moveControlAway` 击空，单独复测已恢复通过。而 `v2_landscape_large_font_stop_visible` 因模拟器固有偏好 `timedOverlaySize=128.0,160.0` 小于 `clockCloseIcon` 非紧凑按钮宽度检查而失败，非本轮新增）。
+- **小米真机验证（`RK5HHUHICYT45DTK`，Xiaomi `25060RK16C`，Android 16 / SDK 36）**：普通 `app-debug.apk` 下 `v26_field_diagnostics_toggle` **通过**（`644 ms`，`fieldDiagnosticsToggle: true`，覆盖真机默认关闭、切换开启与容量展示、`recreate()` 持久化、切换关闭并刷新 `capture_stop` 及保留容量文本）；真机首次重装测试包时曾遇小米 USB 弹窗确认超时取消（`INSTALL_FAILED_USER_RESTRICTED`），重新确认安装后运行通过。测试结束后已卸载 `com.ahao.clicker.test`，重新覆盖正式普通 Debug 包（本地与真机 SHA-256 同为 `5a6b6e9332032d238ed2aa2e9ed3622fc27c24051f2bb52c18fc145735823974`），核对原有偏好恢复且无障碍服务重新处于已绑定（`Bound services` 含 `Ahao点击器`，`Crashed services` 为空）。普通非调试 Release 包按 Android 系统机制不支持 `adb shell run-as` 直接拉取，后续如需在 Release 版导出需另行规划导出入口。
+
 ## 修复 v13_overlay_resize 尺寸记忆前置条件冲突（2026-11-27）
 
 - **原因与修复**：`v13_overlay_resize` 最初在“浮窗尺寸仅单次会话有效”时期编写，测试在末尾将多点控制条放大到最大化 `(888x2040)` 并关闭后直接重开且未清理已接入的 `multiOverlaySize` 持久化偏好，导致恢复出的最大化控制条覆盖默认中心点 `(540, 1200)` 而触发既有防遮挡拦截。现已按“测试前置条件过期”方案在 `MvpAcceptance.overlayResize` 开头清除历史 `timedOverlaySize` / `multiOverlaySize`，并在最后一段重开测试“运行中锁定缩放”前清除最大化记忆且先执行 `(+80, +100)` 非遮挡缩放再启停；另为通过真机跨包查询限制，仅在 `ReceiptProvider` 与 `MvpAcceptance.receipt()` 的 `physical` 异常分支增加 `shell("content call ...")` 回执通道，不影响正式包清单与模拟器默认路径。

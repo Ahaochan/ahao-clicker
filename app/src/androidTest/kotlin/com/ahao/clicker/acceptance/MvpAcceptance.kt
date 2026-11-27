@@ -95,7 +95,8 @@ class MvpAcceptance : Instrumentation() {
             case("https_time_formats_periodic_failure_recovery") { timeSources() }
             case("v3_jd_options_protocol") { jdOptions() }
             if (options.getString("only") !in setOf("physical_pages", "v3_builtin_source_reachability", "v3_jd_live_source",
-                    "v25_sync_spike_protection", "https_time_formats_periodic_failure_recovery", "v3_jd_options_protocol")) serviceEnabled(true)
+                    "v25_sync_spike_protection", "https_time_formats_periodic_failure_recovery", "v3_jd_options_protocol",
+                    "v26_field_diagnostics_toggle")) serviceEnabled(true)
             case("v7_two_step_entries") { twoStepEntries() }
             case("v12_multipoint_overlay") { multiPointOverlay() }
             case("v13_overlay_resize") { overlayResize() }
@@ -132,6 +133,7 @@ class MvpAcceptance : Instrumentation() {
             case("v11_clock_draw_freshness") { clockDrawFreshness() }
             case("v24_time_card_matches_overlay_clock") { timeCardMatchesOverlayClock() }
             case("v25_sync_spike_protection") { syncSpikeProtection() }
+            case("v26_field_diagnostics_toggle") { fieldDiagnosticsToggle() }
             case("single_point_count_and_start_time") { singlePoint() }
             case("deadline_limits_count") { deadline() }
             case("actual_recording_and_multistep_replay") { recordingAndReplay() }
@@ -2740,6 +2742,89 @@ class MvpAcceptance : Instrumentation() {
         } finally {
             manager.pause()
             request("/control?mode=good&offset=5000")
+        }
+    }
+
+    private fun fieldDiagnosticsToggle() {
+        check(!BuildConfig.FIELD_DIAGNOSTICS) { "v26 expects standard APK without BuildConfig.FIELD_DIAGNOSTICS" }
+        val dir = targetContext.noBackupFilesDir.resolve("field-diagnostics")
+        val backup = targetContext.noBackupFilesDir.resolve("field-diagnostics-v26-bak")
+        val store = SettingsStore(targetContext)
+        val wasEnabled = store.fieldDiagnosticsEnabled()
+        if (backup.exists()) backup.deleteRecursively()
+        if (dir.exists()) check(dir.renameTo(backup)) { "Failed to back up existing diagnostics dir" }
+        try {
+            fun recreateMain() {
+                val monitor = addMonitor(MainActivity::class.java.name, null, false)
+                try {
+                    ui { activity.recreate() }
+                    activity = checkNotNull(monitor.waitForActivityWithTimeout(10_000)) as MainActivity
+                } finally { removeMonitor(monitor) }
+                await("Recreated MainActivity did not focus") { activity.hasWindowFocus() }
+            }
+            store.save(mapOf("fieldDiagnostics" to ""))
+            FieldDiagnostics.initialize(targetContext.applicationContext as android.app.Application)
+            recreateMain()
+            ui { activity.findViewById<android.widget.RadioButton>(R.id.tab_click).performClick() }
+            await("Diagnostics toggle and status must be visible on regular APK") {
+                var ok = false
+                ui {
+                    val toggle = activity.findViewById<android.widget.Switch>(R.id.field_diagnostics_switch)
+                    val status = activity.findViewById<TextView>(R.id.field_diagnostics)
+                    val capacity = activity.findViewById<TextView>(R.id.field_capacity)
+                    ok = toggle.isShown && !toggle.isChecked && status.isShown &&
+                        status.text.toString() == targetContext.getString(R.string.field_capture_off) &&
+                        capacity.visibility == View.GONE && !FieldDiagnostics.enabled
+                }
+                ok
+            }
+            ui { activity.findViewById<android.widget.Switch>(R.id.field_diagnostics_switch).performClick() }
+            await("Diagnostics did not activate after enabling switch", 8_000) {
+                var ok = false
+                ui {
+                    val toggle = activity.findViewById<android.widget.Switch>(R.id.field_diagnostics_switch)
+                    val status = activity.findViewById<TextView>(R.id.field_diagnostics)
+                    val capacity = activity.findViewById<TextView>(R.id.field_capacity)
+                    ok = toggle.isChecked && FieldDiagnostics.enabled &&
+                        status.text.toString() == targetContext.getString(R.string.field_capture_active) &&
+                        capacity.visibility == View.VISIBLE && "1 / 10" in capacity.text.toString()
+                }
+                ok
+            }
+            FieldDiagnostics.record("v26_probe", 42)
+            recreateMain()
+            ui {
+                check(activity.findViewById<android.widget.Switch>(R.id.field_diagnostics_switch).isChecked)
+                check(FieldDiagnostics.enabled)
+                check(activity.findViewById<TextView>(R.id.field_diagnostics).text.toString() ==
+                    targetContext.getString(R.string.field_capture_active))
+                activity.findViewById<android.widget.Switch>(R.id.field_diagnostics_switch).performClick()
+            }
+            await("Diagnostics did not stop or flush capture_stop", 8_000) {
+                val journal = dir.resolve("events.tsv")
+                var ok = false
+                ui {
+                    val toggle = activity.findViewById<android.widget.Switch>(R.id.field_diagnostics_switch)
+                    val status = activity.findViewById<TextView>(R.id.field_diagnostics)
+                    val capacity = activity.findViewById<TextView>(R.id.field_capacity)
+                    ok = !toggle.isChecked && !FieldDiagnostics.enabled &&
+                        status.text.toString() == targetContext.getString(R.string.field_capture_off) &&
+                        capacity.visibility == View.VISIBLE && "1 / 10" in capacity.text.toString()
+                }
+                if (!ok || !journal.isFile) false else {
+                    val kinds = journal.useLines { lines -> lines.mapNotNull { it.split('\t').getOrNull(6) }.toSet() }
+                    kinds.containsAll(listOf("capture_start", "v26_probe", "capture_stop"))
+                }
+            }
+            evidence.put("fieldDiagnosticsToggle", true)
+        } finally {
+            if (FieldDiagnostics.enabled) {
+                FieldDiagnostics.setEnabled(targetContext, false)
+                Thread.sleep(200)
+            }
+            dir.deleteRecursively()
+            if (backup.exists()) backup.renameTo(dir)
+            if (wasEnabled) FieldDiagnostics.setEnabled(targetContext, true)
         }
     }
 

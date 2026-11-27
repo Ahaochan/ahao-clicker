@@ -2,6 +2,12 @@
 
 更新日期：2026-11-27。
 
+## 已完成：将离线诊断作为页面开关功能放进正式 APK
+
+- [x] 移除普通构建禁用 `FieldDiagnostics` 界面与代码的限制，使普通 Debug、Release 与每日 APK 均完整包含离线诊断能力；在“自动点击”页底部提供永久开关（默认关闭，用户开启后持久化并自动续采，随时可关闭），仅展示状态、存储容量及保留上限提示文本（不额外增加导出/清空按钮）。
+- [x] 兼容已有 `-PfieldDiagnostics=true` 构建语义：当尚未显式保存开关偏好时以 `BuildConfig.FIELD_DIAGNOSTICS` 作为默认值，用户显式切换后始终以已保存偏好为准；开关关闭时立即停止事件写入并在后台刷出终止记录 `capture_stop`，同时保留页面上对历史已落盘容量的展示。
+- [x] TDD 先覆盖开关默认状态/显式持久化规则单测（`FieldJournalTest` 6 项中新增测试先 RED 失败）与设备端 `v26_field_diagnostics_toggle` 验收，后通过 `:core:test`（96 项）、`:app:testDebugUnitTest`（51 项）、`:app:lintDebug`（0 错误 0 警告 5 提示）、Debug/Release 构建、API 37 模拟器（`v26_field_diagnostics_toggle`、`v3_setup_steps`、`v21_interval_on_click_page` 与 `-PfieldDiagnostics=true` 下 `v23_field_capture_timed`）以及小米真机 `RK5HHUHICYT45DTK`（`v26_field_diagnostics_toggle` 通过，最终包哈希 `5a6b6e93...` 一致）验证，更新 `AGENTS.md`、`FEATURES.md`、`FIELD_DIAGNOSTICS.md`、`README.md` 与 `VERIFICATION.md`。
+
 ## 已完成：修复 v13_overlay_resize 尺寸记忆前置条件冲突
 
 - [x] 在 `MvpAcceptance.overlayResize` 开始处清空历史 `timedOverlaySize` / `multiOverlaySize` 记忆，并在末尾“运行中冻结缩放”步骤重开多点浮窗前清掉前序测试保存的最大化尺寸、改为非遮挡的 `(+80, +100)` 缩放面板后执行启停验证。

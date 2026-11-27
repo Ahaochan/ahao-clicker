@@ -61,6 +61,8 @@
   <string name="auto_click_start_failed">无法开启自动点击：%1$s</string>
   <string name="click_start_time">定时 %1$s</string>
   <string name="timed_start_reminder">点击器没有启动</string>
+  <string name="field_capture_toggle">记录离线诊断日志</string>
+  <string name="field_capture_off">离线诊断已关闭</string>
   <string name="field_capture_starting">正在开启离线诊断…</string>
   <string name="field_capture_active">正在记录离线诊断</string>
   <string name="field_capture_error">离线诊断未能写入，请检查存储空间后重开应用</string>
