@@ -40,8 +40,8 @@
 | --- | --- |
 | `.\scripts\build.ps1 -Action check` | `:core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease`。 |
 | `.\scripts\build.ps1 -Action test` | 仅运行core单测。 |
-| `.\scripts\build.ps1 -Action assemble` | 构建Debug和Release。 |
-| `.\scripts\acceptance.ps1 -Serial SERIAL -Case CASE` | 指定模拟器的定向验收；先核实设备和现有Case，不能将占位符原样执行。 |
+| `.\scripts\build.ps1 -Action assemble` | 构建Debug和Release（加`-FieldDiagnostics`默认开启诊断采集偏好）。 |
+| `.\scripts\acceptance.ps1 -Serial SERIAL -Case CASE` | 指定模拟器的定向验收；真机需额外加`-PhysicalDevice`，先核实设备和现有Case，不能将占位符原样执行。 |
 | `git diff --check` | 交付前检查差异格式。 |
 
 非Windows环境使用`./gradlew`执行上述五项标准任务。SDK、依赖或设备不可用时，明确记录哪些通过、哪些未执行及原因。
@@ -102,7 +102,7 @@
 ## 验收、签名与交付
 
 - 业务改动运行适用的单测、Lint、Debug/Release及定向设备回归；测试关注参数边界、状态转换、取消和故障。纯文档调整核对事实、链接及差异即可，不用重复构建冒充新增验证。
-- ADB始终指定本轮核实的序列号，区分模拟器与真机。默认覆盖安装保留配置；签名冲突时不擅自卸载，必要时核对APK哈希，不只凭相同版本号判断安装结果。
+- ADB始终指定本轮核实的序列号，区分模拟器与真机；真机操作不主动执行`am force-stop`（会移除系统无障碍启用状态，仅测试插桩导致`Crashed services`且启用列表仍在时可通过覆盖安装恢复绑定），不绕过真机USB安装或权限弹窗。默认覆盖安装保留配置；签名冲突时不擅自卸载，必要时核对APK哈希，不只凭相同版本号判断安装结果。
 - 不提交SDK、本机路径、构建产物、设备私有数据或真实私钥。唯一签名例外是用户明确授权的`.github/signing/default-debug.keystore.b64`：仓库专用且有意公开的Debug测试密钥，密码`android`，不用于正式Release或其他应用，不替换为本机现有私钥。
 - 每日APK仅默认分支运行，默认复用上述固定签名；`ANDROID_DEBUG_KEYSTORE_BASE64`为可选覆盖，坏值失败，不自动换签名。构建后由独立最小权限任务发布每日Release，固定入口使用`releases/latest/download`；私有签名不进入缓存、日志或产物。见[ADR 0020](docs/decisions/0020-daily-apk.md)。
 - 交付前运行`git diff --check`。说明改了什么、已验证什么、还有什么限制；区分本地检查、模拟器、真机与远程发布结果。提交和推送分别遵循用户明确要求，不能因一次获准提交就推断可推送或发布。
