@@ -1,6 +1,13 @@
 # 工程与功能验证记录
 
-更新日期：2026-11-15。下方保留此前 MVP、真机与性能历史记录。
+更新日期：2026-11-27。下方保留此前 MVP、真机与性能历史记录。
+
+## 时间同步卡片与悬浮窗毫秒同步修复（2026-11-27）
+
+- 原因定位：在 `Medium_Phone_API_37.0` 模拟器同屏对照截图（`repro1.png` / `repro2.png`）中，悬浮窗显示 `06:30:22:784` / `06:30:23:685`，而同源京东卡片显示 `06:30:22:688(+193)` / `06:30:23:655(+192)`，分别滞后 96 ms 与 30 ms。根因是 `TimeSyncPanel` 仍使用 100 ms `postDelayed` 预计算文本再触发 `TextView.setText` 重排，而 `ClockFace` 已在 `onDraw` 内现场取时并每 16 ms 请求重绘。
+- 修复方案：在 `core` 的 `ClockDigits.writeTime` 与 `SourceClock.writeEpoch` 提取无分配字符缓冲区格式化逻辑供浮窗与卡片共用；`TimeSyncPanel` 改用 `SourceClockView`（继承 `TextView` 以保留自适应字号、文本检查与无障碍语义）在 `onDraw` 内直接读取当前同步参考和单调时间绘制；通过 `ClockPulse` 在浮窗可见时对齐主线程重绘脉冲与元数据刷新，离开页签即注销监听并停止回调。
+- TDD 与设备验证：旧版在新增 `v24_time_card_matches_overlay_clock` 用例中明确失败（`Card JD_time draw used stale timestamp`，滞后 74 ms）。修复后 API 37 模拟器通过 8 组设备回归：`v24_time_card_matches_overlay_clock`（京东+定时浮窗 40 次采样最大绝对差 3 ms、多点+本地时间 40 次采样最大绝对差 3 ms；停顿 70 ms 后重绘现场取时及关闭浮窗后独立续绘均通过；修复后截图 `v24-jd-after.png` 为 `07:00:09:140` vs `07:00:09:141(+2298)`，`v24-local-after.png` 为 `07:16:05:009` vs `07:16:05:009(+0)`）、`v11_clock_draw_freshness`、`v18_sync_page_overlay`、`v20_source_card_click`、`v17_local_source_and_order`、`v3_time_page_large_font_dark`、`v2_floating_clock_lifecycle`（首次因模拟器默认保存了 128 dp 窄窗尺寸导致 48 dp 关闭按钮断言失败，备份并恢复默认尺寸偏好后与 `v12_multipoint_overlay` 一并通过）。
+- 证据与未验证项：对比截图、RED/GREEN 报告保存在忽略目录 `.tools/clock-mismatch-repro/`；本轮未连接真机实测或重新采样 R8 外部 50 ms 性能基线。
 
 ## 诊断记录容量显示（2026-11-15）
 

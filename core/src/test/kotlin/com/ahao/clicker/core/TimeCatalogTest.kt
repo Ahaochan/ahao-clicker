@@ -36,4 +36,22 @@ class TimeCatalogTest {
         assertEquals("00:00:00:100(+0)", SourceClock.text(sample, 1_400, 86_400_100, java.time.ZoneOffset.UTC))
         assertNull(SourceClock.text(TimeReference(100, 1_000, false), 1_000, 100, java.time.ZoneOffset.UTC))
     }
+
+    @Test fun `zero allocation buffer formatting matches text across zones and edge offsets`() {
+        val out = CharArray(40)
+        assertEquals(0, SourceClock.write(TimeReference(100, 1_000, false), 1_000, 100, 0, out))
+        val sample = TimeReference(86_399_999, 1_000, true)
+        val halfHourZone = java.time.ZoneOffset.ofHoursMinutes(5, 30)
+        val halfHourMillis = 5 * 3_600_000 + 30 * 60_000
+        val count = SourceClock.write(sample, 1_001, 86_400_050, halfHourMillis, out)
+        assertEquals("05:30:00:000(-50)", String(out, 0, count))
+        assertEquals(SourceClock.text(sample, 1_001, 86_400_050, halfHourZone), String(out, 0, count))
+
+        val timeChars = CharArray(12)
+        assertEquals(12, ClockDigits.writeTime(86_399_999, halfHourMillis, timeChars))
+        assertEquals("05:29:59:999", String(timeChars))
+
+        val minCount = SourceClock.write(TimeReference(0, 0, true), 0, Long.MAX_VALUE, 0, out)
+        assertEquals("00:00:00:000(-9223372036854775807)", String(out, 0, minCount))
+    }
 }

@@ -1,5 +1,6 @@
 package com.ahao.clicker.time
 
+import android.graphics.Canvas
 import android.graphics.Typeface
 import android.content.ClipData
 import android.os.Handler
@@ -14,9 +15,11 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.graphics.withScale
 import androidx.core.view.doOnNextLayout
 import com.ahao.clicker.ClickService
 import com.ahao.clicker.ClickerApp
+import com.ahao.clicker.ClockPulse
 import com.ahao.clicker.R
 import com.ahao.clicker.SettingsStore
 import com.ahao.clicker.core.BuiltinTimeSource
@@ -24,6 +27,7 @@ import com.ahao.clicker.core.SourceClock
 import com.ahao.clicker.core.TimeReference
 import com.ahao.clicker.databinding.TimeSyncPanelBinding
 import java.time.ZoneId
+import java.util.TimeZone
 
 /** Time-page UI owns its own refresh callback; no Activity is retained by the network layer. */
 class TimeSyncPanel internal constructor(private val binding: TimeSyncPanelBinding, private val app: ClickerApp,
@@ -32,16 +36,18 @@ class TimeSyncPanel internal constructor(private val binding: TimeSyncPanelBindi
     private val store = SettingsStore(context)
     private val main = Handler(Looper.getMainLooper())
     private val zone = ZoneId.systemDefault()
+    private val timeZone = TimeZone.getDefault()
     private val syncDate = java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm:ss:SSS").withZone(zone)
     private val names = context.resources.getStringArray(R.array.builtin_sources)
     private var visible = false
     private var dragGeneration = 0L
     private var orderGeneration = 0L
+    private var lastRenderElapsed = Long.MIN_VALUE
     private var dragging: SourceDrag? = null
     private data class SourceDrag(val owner: TimeSyncPanel, val generation: Long,
         val source: BuiltinTimeSource, val origin: View, val original: List<BuiltinTimeSource>,
         val centers: List<Float>, var committed: Boolean = false)
-    private data class Card(val source: BuiltinTimeSource, val root: View, val title: RadioButton, val time: TextView,
+    private data class Card(val source: BuiltinTimeSource, val root: View, val title: RadioButton, val time: SourceClockView,
         val lastSync: TextView, var renderedSuccess: Long = Long.MIN_VALUE)
     private val cards = store.sourceOrder().mapIndexed { index, source ->
         val padding = context.resources.getDimensionPixelSize(R.dimen.control_padding_vertical)
@@ -61,7 +67,7 @@ class TimeSyncPanel internal constructor(private val binding: TimeSyncPanelBindi
             setTypeface(typeface, Typeface.BOLD)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, context.resources.getDimension(R.dimen.body_text))
         }
-        val time = TextView(context).apply {
+        val time = SourceClockView(context, source == BuiltinTimeSource.LOCAL, app.timeSources.manager(source), timeZone).apply {
             tag = "${source.name}_time"
             gravity = Gravity.END
             typeface = Typeface.MONOSPACE
@@ -116,6 +122,14 @@ class TimeSyncPanel internal constructor(private val binding: TimeSyncPanelBindi
                 moveBy(card.source, 1)
             }
         }
+        binding.root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                ClockPulse.remove(onClockPulse)
+                main.removeCallbacks(refresh)
+                main.removeCallbacks(frameRedraw)
+            }
+        })
         binding.sources.setOnDragListener { _, event ->
             val drag = event.localState as? SourceDrag
             if (drag?.owner !== this || drag !== dragging) return@setOnDragListener false
@@ -146,8 +160,13 @@ class TimeSyncPanel internal constructor(private val binding: TimeSyncPanelBindi
             stopOrderAnimation()
         }
         main.removeCallbacks(refresh)
+        main.removeCallbacks(frameRedraw)
+        if (value) ClockPulse.add(onClockPulse) else ClockPulse.remove(onClockPulse)
         app.observeAllTimes(this, value)
-        if (value) refresh.run()
+        if (value) {
+            refresh.run()
+            main.postDelayed(frameRedraw, 16)
+        }
     }
 
     private fun select(source: BuiltinTimeSource) {
@@ -256,7 +275,37 @@ class TimeSyncPanel internal constructor(private val binding: TimeSyncPanelBindi
                 state.failed -> R.string.source_unavailable
                 else -> R.string.source_waiting
             })
-            if (card.time.text != text) card.time.text = text
+            card.time.updateDisplay(reference.synced, text)
+        }
+        lastRenderElapsed = elapsed
+    }
+
+    private fun invalidateLiveCards() {
+        for (card in cards) {
+            if (card.time.live && card.time.isAttachedToWindow && card.time.isShown) {
+                card.time.invalidate()
+            }
+        }
+    }
+
+    private val onClockPulse: () -> Unit = {
+        if (visible) {
+            if (SystemClock.elapsedRealtime() - lastRenderElapsed >= 95) {
+                main.removeCallbacks(refresh)
+                render()
+                main.postDelayed(refresh, 150)
+            }
+            invalidateLiveCards()
+            main.removeCallbacks(frameRedraw)
+            main.postDelayed(frameRedraw, 50)
+        }
+    }
+
+    private val frameRedraw = object : Runnable {
+        override fun run() {
+            if (!visible) return
+            invalidateLiveCards()
+            main.postDelayed(this, 16)
         }
     }
 
@@ -265,6 +314,76 @@ class TimeSyncPanel internal constructor(private val binding: TimeSyncPanelBindi
             if (!visible) return
             render()
             main.postDelayed(this, 100)
+        }
+    }
+}
+
+/** Draws synced card milliseconds right inside onDraw, matching ClockFace without per-frame relayout. */
+@android.annotation.SuppressLint("ViewConstructor")
+private class SourceClockView(
+    context: android.content.Context,
+    private val local: Boolean,
+    private val provider: TimeProvider,
+    private val zone: TimeZone,
+) : TextView(context) {
+    val chars = CharArray(40)
+    var charCount = 0
+        private set
+    var live = false
+        private set
+    private var lastSecond = Long.MIN_VALUE
+    private var zoneOffset = 0
+
+    fun updateDisplay(isLive: Boolean, text: String) {
+        live = isLive
+        if (!isLive) charCount = 0
+        if (this.text.toString() != text) this.text = text
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (!live) {
+            super.onDraw(canvas)
+            return
+        }
+        val currentLayout = layout ?: run { super.onDraw(canvas); return }
+        val elapsed = SystemClock.elapsedRealtime()
+        val device = System.currentTimeMillis()
+        val epoch = if (local) device else {
+            val reference = provider.reference()
+            if (!reference.synced) {
+                live = false
+                charCount = 0
+                super.onDraw(canvas)
+                return
+            }
+            reference.now(elapsed)
+        }
+        val second = epoch / 1_000
+        if (second != lastSecond) {
+            zoneOffset = zone.getOffset(epoch)
+            lastSecond = second
+        }
+        val count = SourceClock.writeEpoch(epoch, device, zoneOffset, chars)
+        if (count <= 0) {
+            live = false
+            charCount = 0
+            super.onDraw(canvas)
+            return
+        }
+        charCount = count
+        val textPaint = paint
+        textPaint.color = currentTextColor
+        val available = (width - compoundPaddingLeft - compoundPaddingRight).toFloat().coerceAtLeast(0f)
+        val textWidth = textPaint.measureText(chars, 0, count)
+        val baseline = (extendedPaddingTop + currentLayout.getLineBaseline(0)).toFloat()
+        if (textWidth <= available + 0.5f || available <= 0f) {
+            val x = (width - compoundPaddingRight - textWidth).coerceAtLeast(compoundPaddingLeft.toFloat())
+            canvas.drawText(chars, 0, count, x, baseline, textPaint)
+        } else {
+            val scale = available / textWidth
+            canvas.withScale(scale, scale, (width - compoundPaddingRight).toFloat(), baseline) {
+                drawText(chars, 0, count, width - compoundPaddingRight - textWidth, baseline, textPaint)
+            }
         }
     }
 }

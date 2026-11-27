@@ -12,6 +12,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.*
+import com.ahao.clicker.core.ClockDigits
 import com.ahao.clicker.core.TapPoint
 import kotlin.math.roundToInt
 import androidx.core.graphics.withScale
@@ -308,6 +309,21 @@ class TimedOverlay(private val service: ClickService, private val toggleClick: (
         }
 }
 
+/** Main-thread redraw pulse emitted alongside ClockFace so visible comparison cards share the same frame. */
+internal object ClockPulse {
+    private val listeners = linkedSetOf<() -> Unit>()
+    private var snapshot = emptyArray<() -> Unit>()
+    fun add(listener: () -> Unit) {
+        if (listeners.add(listener)) snapshot = listeners.toTypedArray()
+    }
+    fun remove(listener: () -> Unit) {
+        if (listeners.remove(listener)) snapshot = listeners.toTypedArray()
+    }
+    fun emit() {
+        for (listener in snapshot) listener()
+    }
+}
+
 /** Reuses twelve characters and Paint; no formatter or hierarchy rebuild per frame. */
 @android.annotation.SuppressLint("ViewConstructor") // Programmatic view requires the selected clock; never inflated from XML.
 internal class ClockFace(context: android.content.Context, private val readTime: () -> Long) : View(context) {
@@ -334,6 +350,7 @@ internal class ClockFace(context: android.content.Context, private val readTime:
         if (isAttachedToWindow && isShown && windowVisibility == VISIBLE) {
             TimingObservation.emit(TimingObservation.INVALIDATE)
             invalidate()
+            ClockPulse.emit()
         }
     }
     override fun onDetachedFromWindow() {
@@ -344,12 +361,7 @@ internal class ClockFace(context: android.content.Context, private val readTime:
         val second = epoch / 1_000
         val announce = second != lastSecond
         if (announce) { offset = zone.getOffset(epoch); lastSecond = second }
-        var ms = Math.floorMod(epoch + offset, 86_400_000L).toInt()
-        fun pair(at: Int, value: Int) { chars[at] = ('0'.code + value / 10).toChar(); chars[at + 1] = ('0'.code + value % 10).toChar() }
-        pair(0, ms / 3_600_000); ms %= 3_600_000
-        pair(3, ms / 60_000); ms %= 60_000
-        pair(6, ms / 1_000); ms %= 1_000
-        chars[9] = ('0'.code + ms / 100).toChar(); pair(10, ms % 100)
+        ClockDigits.writeTime(epoch, offset, chars)
         if (announce) contentDescription = String(chars)
     }
     override fun onDraw(canvas: Canvas) {

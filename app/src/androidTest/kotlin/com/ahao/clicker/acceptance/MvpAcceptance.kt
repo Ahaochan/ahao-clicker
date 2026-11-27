@@ -129,6 +129,7 @@ class MvpAcceptance : Instrumentation() {
             case("v10_background_clock_recovery") { backgroundClockRecovery() }
             case("v10_clock_recovers_after_stall") { clockRecoversAfterStall() }
             case("v11_clock_draw_freshness") { clockDrawFreshness() }
+            case("v24_time_card_matches_overlay_clock") { timeCardMatchesOverlayClock() }
             case("single_point_count_and_start_time") { singlePoint() }
             case("deadline_limits_count") { deadline() }
             case("actual_recording_and_multistep_replay") { recordingAndReplay() }
@@ -2557,6 +2558,124 @@ class MvpAcceptance : Instrumentation() {
         }
         check(count() == 0)
         ui { ClickService.current!!.stopAll() }
+    }
+
+    private fun timeCardMatchesOverlayClock() {
+        val store = SettingsStore(targetContext)
+        val app = targetContext.applicationContext as ClickerApp
+        val format = DateTimeFormatter.ofPattern("HH:mm:ss:SSS")
+        val zone = java.util.TimeZone.getDefault()
+        fun parseDayMillis(hhmmssSSS: String): Long =
+            java.time.LocalTime.parse(hhmmssSSS.substring(0, 12), format).toNanoOfDay() / 1_000_000
+        fun readCardRendered(view: TextView): String {
+            val charsField = runCatching { view.javaClass.getDeclaredField("chars").apply { isAccessible = true } }.getOrNull()
+            val countField = runCatching { view.javaClass.getDeclaredField("charCount").apply { isAccessible = true } }.getOrNull()
+            if (charsField != null && countField != null) {
+                val chars = charsField.get(view) as CharArray
+                val len = countField.getInt(view)
+                if (len >= 12) return String(chars, 0, len)
+            }
+            return view.text.toString()
+        }
+        fun sampleDifferences(cardTag: String, samples: Int = 40): List<Long> {
+            var face: View? = null
+            var faceChars: java.lang.reflect.Field? = null
+            var cardView: TextView? = null
+            ui {
+                face = windowViews().first { it.javaClass.simpleName == "ClockFace" && it.isShown }
+                faceChars = face!!.javaClass.getDeclaredField("chars").apply { isAccessible = true }
+                cardView = descendants(activity.window.decorView).filterIsInstance<TextView>().first { it.tag == cardTag }
+            }
+            val diffs = mutableListOf<Long>()
+            repeat(samples) {
+                Thread.sleep(23)
+                var overlayText = ""
+                var cardText = ""
+                ui {
+                    overlayText = String(faceChars!!.get(face) as CharArray)
+                    cardText = readCardRendered(cardView!!)
+                }
+                check(cardText.length >= 12 && cardText[2] == ':' && cardText[8] == ':') {
+                    "Expected live card clock text for $cardTag, got: $cardText"
+                }
+                val overlayMs = parseDayMillis(overlayText)
+                val cardMs = parseDayMillis(cardText)
+                diffs.add(Math.floorMod(overlayMs - cardMs + 43_200_000L, 86_400_000L) - 43_200_000L)
+            }
+            return diffs
+        }
+        fun checkCardDrawFreshness(cardTag: String, isLocal: Boolean) {
+            ui {
+                val view = descendants(activity.window.decorView).filterIsInstance<TextView>().first { it.tag == cardTag }
+                val bitmap = android.graphics.Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
+                try {
+                    Thread.sleep(70)
+                    val before = if (isLocal) System.currentTimeMillis() else sync.reference().now(SystemClock.elapsedRealtime())
+                    view.draw(android.graphics.Canvas(bitmap))
+                    val after = if (isLocal) System.currentTimeMillis() else sync.reference().now(SystemClock.elapsedRealtime())
+                    val rendered = readCardRendered(view)
+                    val dayMillis = parseDayMillis(rendered)
+                    val beforeDay = Math.floorMod(before + zone.getOffset(before), 86_400_000L)
+                    val advanced = Math.floorMod(dayMillis - beforeDay, 86_400_000L)
+                    check(advanced <= after - before + 1) { "Card $cardTag draw used stale timestamp: rendered=$rendered, advanced=$advanced, window=${after - before}" }
+                } finally { bitmap.recycle() }
+            }
+        }
+        try {
+            ui { ClickService.current!!.stopAll() }
+            store.save(mapOf("source" to "JD", "syncInterval" to "1000"))
+            openMain()
+            request("/control?mode=good&offset=2500")
+            val jdManager = app.timeSources.manager(BuiltinTimeSource.JD)
+            val jdConfig = TimeSourceConfig(base + "/card-match-jd", TimeFormat.JSON_MILLIS, "data.timestamp", 1000)
+            ui { activity.findViewById<android.widget.RadioButton>(R.id.tab_time).performClick() }
+            await("Initial time tab render did not start", 10_000) {
+                var ready = false
+                ui { ready = descendants(activity.window.decorView).filterIsInstance<TextView>().any { it.tag == "LOCAL_time" && it.isShown } }
+                ready
+            }
+            ui { ClickService.current!!.showTimedOverlay() }
+            jdManager.syncNow(jdConfig, false)
+            await("JD fixture did not sync") { jdManager.reference().synced && !jdManager.state.syncing }
+            await("JD card did not render live time") {
+                var ok = false
+                ui {
+                    val t = descendants(activity.window.decorView).filterIsInstance<TextView>().first { it.tag == "JD_time" }.text.toString()
+                    ok = t.length > 12 && t[2] == ':'
+                }
+                ok
+            }
+            Thread.sleep(450)
+            val jdDiffs = sampleDifferences("JD_time")
+            val jdAbsMax = jdDiffs.maxOf { kotlin.math.abs(it) }
+            checkCardDrawFreshness("JD_time", isLocal = false)
+            saveScreenshot("v24-jd-card-vs-timed-overlay.png")
+            // Also verify LOCAL source against MultiPointOverlay ClockFace.
+            ui {
+                ClickService.current!!.stopAll()
+                descendants(activity.window.decorView).filterIsInstance<TextView>().first { it.tag == "LOCAL_time" }.performClick()
+                ClickService.current!!.showMultiPointOverlay()
+            }
+            Thread.sleep(450)
+            val localDiffs = sampleDifferences("LOCAL_time")
+            val localAbsMax = localDiffs.maxOf { kotlin.math.abs(it) }
+            checkCardDrawFreshness("LOCAL_time", isLocal = true)
+            saveScreenshot("v24-local-card-vs-multi-overlay.png")
+            // Closing overlay must leave card draw freshness active on its own loop.
+            ui { ClickService.current!!.stopAll() }
+            Thread.sleep(100)
+            checkCardDrawFreshness("LOCAL_time", isLocal = true)
+            evidence.put("timeCardMatchesOverlayClock", JSONObject()
+                .put("jdMaxAbsDiffMillis", jdAbsMax)
+                .put("jdDiffs", JSONArray(jdDiffs))
+                .put("localMaxAbsDiffMillis", localAbsMax)
+                .put("localDiffs", JSONArray(localDiffs)))
+            check(jdAbsMax <= 10) { "JD card differed from ClockFace by ${jdAbsMax}ms: $jdDiffs" }
+            check(localAbsMax <= 10) { "LOCAL card differed from ClockFace by ${localAbsMax}ms: $localDiffs" }
+        } finally {
+            ui { ClickService.current?.stopAll(); activity.findViewById<android.widget.RadioButton>(R.id.tab_click).performClick() }
+            request("/control?mode=good&offset=5000")
+        }
     }
 
     private fun renderedClockError(): Long {
