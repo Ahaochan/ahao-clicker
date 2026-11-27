@@ -90,6 +90,7 @@ class MultiPointController(private val service: ClickService, private val main: 
         if (steps.any { overlay.covers(it.point) }) { overlay.showFeedback(service.getString(R.string.overlay_overlap)); return }
         persist()
         overlay.setMarkersTouchable(false)
+        FieldDiagnostics.record("multi_start", steps.size.toLong())
         runner.start(steps, SystemClock.elapsedRealtime() + 150)
         overlay.showFeedback(service.getString(R.string.auto_click_enabled))
     }
@@ -101,6 +102,7 @@ class MultiPointController(private val service: ClickService, private val main: 
             return
         }
         overlay.setPlaying(false)
+        FieldDiagnostics.record("multi_terminal", state.phase.ordinal.toLong(), state.completed.toLong())
         overlay.setEditing(false)
         restore?.let(main::removeCallbacks)
         val token = session
@@ -116,6 +118,7 @@ class MultiPointController(private val service: ClickService, private val main: 
         }))
     }
     fun close() {
+        if (active) FieldDiagnostics.record("multi_closed", status.phase.ordinal.toLong(), status.completed.toLong())
         closing = true; session++
         restore?.let(main::removeCallbacks); restore = null
         dialog?.dismiss(); dialog = null

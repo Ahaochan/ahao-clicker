@@ -107,6 +107,19 @@ class MvpAcceptance : Instrumentation() {
             case("v21_interval_on_click_page") { intervalOnClickPage() }
             case("v17_ten_millisecond_wheel") { tenMillisecondWheel() }
             case("v17_local_timed_click") { localTimedClick() }
+            if (options.getString("only") == "v23_field_capture_timed") case("v23_field_capture_timed") {
+                await("Field diagnostics did not start automatically") { FieldDiagnostics.enabled }
+                localTimedClick()
+                val journal = targetContext.noBackupFilesDir.resolve("field-diagnostics/events.tsv")
+                val pid = android.os.Process.myPid().toString()
+                await("Timed task boundaries were not persisted", 9_000) {
+                    val events = journal.useLines { lines -> lines.map { it.split('\t') }
+                        .filter { it.getOrNull(2) == pid && it.getOrNull(6) == "timing" }
+                        .mapNotNull { it.getOrNull(7) }.toSet() }
+                    events.containsAll(listOf("10", "40", "115", "116", "60"))
+                }
+                evidence.put("fieldTimedEdgesPersisted", true)
+            }
             case("v22_timed_start_reminder") { timedStartReminder() }
             case("v18_sync_request_lifecycle") { syncRequestLifecycle() }
             case("v18_sync_page_overlay") { syncPageOverlay() }

@@ -8,6 +8,8 @@ fun interface TimingObserver {
 
 object TimingObservation {
     @Volatile var observer: TimingObserver? = null
+    /** Separate from the benchmark: no frame, coordinate, or HTTP header observations. */
+    @Volatile var fieldObserver: TimingObserver? = null
     /** Benchmark may install this without observing any successful-path events. */
     @Volatile var failureObserver: TimingObserver? = null
     /** Optional benchmark window identity, set before addView; null in ordinary builds. */
@@ -16,6 +18,7 @@ object TimingObservation {
         private set
 
     fun emit(event: Int, a: Long = 0, b: Long = 0, c: Long = 0, d: Long = 0) {
+        if (event < REFERENCE_SELECTED) field(event, a, b, c, d)
         val sink = observer ?: return
         try { sink.record(event, a, b, c, d) }
         catch (_: Exception) { failures++; observer = null }
@@ -29,6 +32,7 @@ object TimingObservation {
     fun rejected(reason: Long) = failure(TIMED_REJECT, reason, null)
 
     private fun failure(event: Int, reason: Long, error: Exception?) {
+        field(event, reason, 0, 0, 0)
         val sink = observer ?: failureObserver ?: return
         try {
             sink.record(event, reason, 0, 0, 0)
@@ -37,6 +41,16 @@ object TimingObservation {
             failures++
             if (observer === sink) observer = null
             if (failureObserver === sink) failureObserver = null
+        }
+    }
+
+    private fun field(event: Int, a: Long, b: Long, c: Long, d: Long) {
+        val sink = fieldObserver ?: return
+        when (event) {
+            ARM, REBASE_ACCEPT, PREPARE_BEGIN, PREPARE_END, PREPARE_FAILED, DEADLINE_ENTER,
+            DRIVER_RETURN, DRIVER_FAILED, WATCHDOG, TERMINAL, PLAY_ENTER, TIMED_REJECT,
+            DISPATCH_API_BEGIN, DISPATCH_API_END, GESTURE_CALLBACK, PLATFORM_WATCHDOG, STOP_ALL ->
+                try { sink.record(event, a, b, c, d) } catch (_: Exception) { if (fieldObserver === sink) fieldObserver = null }
         }
     }
 

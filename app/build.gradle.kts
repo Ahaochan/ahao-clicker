@@ -13,9 +13,13 @@ android {
         versionCode = 2
         versionName = "0.2.0"
         testInstrumentationRunner = "com.ahao.clicker.acceptance.MvpAcceptance"
+        buildConfigField("boolean", "FIELD_DIAGNOSTICS", "false")
     }
 
     buildTypes {
+        debug {
+            buildConfigField("boolean", "FIELD_DIAGNOSTICS", (providers.gradleProperty("fieldDiagnostics").orNull == "true").toString())
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -33,6 +37,7 @@ android {
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 
     sourceSets.getByName("androidTest").assets.directories.add(

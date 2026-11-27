@@ -144,3 +144,4 @@ adb -s SERIAL shell am start -n com.ahao.clicker/.MainActivity
 | 哪些内容实际验证过 | [验证记录](docs/VERIFICATION.md) |
 | 怎么采集和分析性能 | [分析方法](docs/PERFORMANCE_ANALYSIS_METHODS.md)、[采集计划](docs/PERFORMANCE_ANALYSIS_PLAN.md) |
 | 怎么保留浮窗故障现场 | [诊断采集指南](docs/OVERLAY_DIAGNOSTICS.md) |
+| 怎么在拔掉数据线后继续记录 | [真机离线诊断](docs/FIELD_DIAGNOSTICS.md) |

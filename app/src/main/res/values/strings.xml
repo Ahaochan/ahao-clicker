@@ -61,6 +61,15 @@
   <string name="auto_click_start_failed">无法开启自动点击：%1$s</string>
   <string name="click_start_time">定时 %1$s</string>
   <string name="timed_start_reminder">点击器没有启动</string>
+  <string name="field_capture_starting">正在开启离线诊断…</string>
+  <string name="field_capture_active">正在记录离线诊断</string>
+  <string name="field_capture_error">离线诊断未能写入，请检查存储空间后重开应用</string>
+  <string name="field_capture_capacity">已保留 %1$d / %2$d 份 · 共 %3$s / %4$d MiB\n当前文件 %5$s / %6$d MiB</string>
+  <string name="field_capture_capacity_near">仅剩 1 份保留空间。建议尽快导出需要的记录。</string>
+  <string name="field_capture_capacity_full">已达保留份数上限，当前文件写满后将覆盖最旧一份。</string>
+  <string name="field_capture_bytes">%1$d B</string>
+  <string name="field_capture_kib">%1$.1f KiB</string>
+  <string name="field_capture_mib">%1$.1f MiB</string>
   <string name="click_start_unset">定时 未设置</string>
   <string name="click_start_unset_compact">未设置</string>
   <string name="sync_saved">时间同步设置已保存</string>

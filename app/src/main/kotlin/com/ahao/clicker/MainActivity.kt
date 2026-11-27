@@ -33,6 +33,9 @@ class MainActivity : ComponentActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.root.applySafeInsets()
+        if (BuildConfig.FIELD_DIAGNOSTICS) {
+            binding.fieldDiagnostics.visibility = View.VISIBLE
+        }
         val store = SettingsStore(this)
         val settings = TimeSettingsController({ ClickService.current?.hasActiveTask == true },
             store::save, app::refreshTimeSources, { app.syncAllTimes(this, it) },
@@ -90,8 +93,42 @@ class MainActivity : ComponentActivity() {
             updateSetupStatus()
             binding.showClock.isEnabled = ClickService.current?.hasActiveTask != true
             intervalPanel.setEditable(ClickService.current?.hasActiveTask != true)
+            updateFieldDiagnostics()
             main.postDelayed(this, 500)
         }
+    }
+    private var shownFieldDiagnostics: FieldDiagnostics.Display? = null
+
+    private fun updateFieldDiagnostics() {
+        if (binding.fieldDiagnostics.visibility != View.VISIBLE) return
+        val display = FieldDiagnostics.display
+        if (display == shownFieldDiagnostics) return
+        shownFieldDiagnostics = display
+        binding.fieldDiagnostics.setText(when (display.status) {
+            FieldDiagnostics.Status.STARTING -> R.string.field_capture_starting
+            FieldDiagnostics.Status.ACTIVE -> R.string.field_capture_active
+            FieldDiagnostics.Status.ERROR -> R.string.field_capture_error
+        })
+        val usage = display.usage
+        binding.fieldCapacity.visibility = if (usage == null) View.GONE else View.VISIBLE
+        if (usage != null) {
+            binding.fieldCapacity.text = getString(R.string.field_capture_capacity, usage.files, usage.fileLimit,
+                formatFieldSize(usage.bytes), usage.fileLimit * usage.segmentLimit / 1_048_576,
+                formatFieldSize(usage.currentBytes), usage.segmentLimit / 1_048_576)
+        }
+        val notice = when (usage?.remainingSlots) {
+            0 -> R.string.field_capture_capacity_full
+            1 -> R.string.field_capture_capacity_near
+            else -> null
+        }
+        binding.fieldRetentionWarning.visibility = if (notice == null) View.GONE else View.VISIBLE
+        notice?.let(binding.fieldRetentionWarning::setText)
+    }
+
+    private fun formatFieldSize(bytes: Long) = when {
+        bytes < 1024 -> getString(R.string.field_capture_bytes, bytes)
+        bytes < 1_048_576 -> getString(R.string.field_capture_kib, bytes / 1024.0)
+        else -> getString(R.string.field_capture_mib, bytes / 1_048_576.0)
     }
     override fun onResume() {
         super.onResume(); resumed = true; app.refreshTimeSources(); showTab()

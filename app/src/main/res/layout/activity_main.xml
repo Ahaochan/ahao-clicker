@@ -26,6 +26,14 @@
       <Button android:id="@+id/show_recording_overlay" android:layout_width="match_parent" android:layout_height="wrap_content"
           android:minHeight="@dimen/touch_target" android:text="@string/show_recording_overlay" />
       <include android:id="@+id/time_interval" layout="@layout/time_interval_panel" />
+      <TextView android:id="@+id/field_diagnostics" android:layout_width="match_parent" android:layout_height="wrap_content"
+          android:visibility="gone" android:text="@string/field_capture_starting"
+          android:textSize="@dimen/caption_text" android:textColor="@color/text_secondary" />
+      <TextView android:id="@+id/field_capacity" android:layout_width="match_parent" android:layout_height="wrap_content"
+          android:visibility="gone" android:textSize="@dimen/caption_text" android:textColor="@color/text_secondary" />
+      <TextView android:id="@+id/field_retention_warning" android:layout_width="match_parent" android:layout_height="wrap_content"
+          android:visibility="gone" android:accessibilityLiveRegion="polite"
+          android:textSize="@dimen/caption_text" android:textColor="@color/status_unavailable" />
     </LinearLayout>
   </ScrollView>
   <include android:id="@+id/time_page" layout="@layout/time_sync_panel" android:layout_width="match_parent"

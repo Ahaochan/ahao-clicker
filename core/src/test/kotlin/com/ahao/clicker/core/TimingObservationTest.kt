@@ -5,7 +5,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TimingObservationTest {
-    @After fun detach() { TimingObservation.observer = null; TimingObservation.failureObserver = null }
+    @After fun detach() {
+        TimingObservation.observer = null; TimingObservation.failureObserver = null; TimingObservation.fieldObserver = null
+    }
+
+    @Test fun `field capture sees task boundaries but no frame or point data`() {
+        val events = mutableListOf<Int>()
+        TimingObservation.fieldObserver = TimingObserver { code, _, _, _, _ -> events.add(code) }
+        val h = Harness()
+        h.arm(); h.advance(1_000); h.complete!!(true)
+        TimingObservation.emit(TimingObservation.FRAME_VALUE, 123)
+        TimingObservation.emit(TimingObservation.SYNC_HEADERS, 456)
+        // arm() cancels any old generation before installing the new deadline.
+        assertEquals(listOf(TimingObservation.TERMINAL, TimingObservation.ARM, TimingObservation.PREPARE_BEGIN, TimingObservation.PREPARE_END,
+            TimingObservation.DEADLINE_ENTER, TimingObservation.DRIVER_RETURN, TimingObservation.TERMINAL), events)
+        assertTrue(h.events.contains(TimingObservation.POINT_END))
+        assertEquals(1, h.taps)
+    }
 
     private class Harness {
         data class Work(val at: Long, val action: () -> Unit, var cancelled: Boolean = false)

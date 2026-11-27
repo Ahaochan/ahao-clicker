@@ -1,5 +1,6 @@
 package com.ahao.clicker.time
 
+import com.ahao.clicker.FieldDiagnostics
 import com.ahao.clicker.core.BuiltinTimeSource
 import com.ahao.clicker.core.TimeSourceConfig
 import android.os.SystemClock
@@ -23,7 +24,9 @@ class TimeSources(create: (BuiltinTimeSource) -> TimeProvider = { source ->
         val entered = allVisible && !comparisonVisible
         comparisonVisible = allVisible
         overlayVisible = selectedVisible
-        selectedSource = checkNotNull(config.builtin)
+        val source = checkNotNull(config.builtin)
+        if (source != selectedSource) FieldDiagnostics.record("source_changed", selectedSource.ordinal.toLong(), source.ordinal.toLong())
+        selectedSource = source
         for (source in BuiltinTimeSource.entries) {
             val manager = manager(source)
             val value = TimeSourceConfig.builtin(source, config.intervalMillis)

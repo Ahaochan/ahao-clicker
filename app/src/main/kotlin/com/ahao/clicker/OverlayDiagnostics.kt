@@ -19,10 +19,14 @@ internal object OverlayDiagnostics {
         .take(8).joinToString(" <- ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
 
     fun watch(view: View, name: String) {
-        if (!Log.isLoggable(TAG, Log.DEBUG)) return
+        if (!FieldDiagnostics.enabled && !Log.isLoggable(TAG, Log.DEBUG)) return
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = record("view_attached") { state(v, name) }
-            override fun onViewDetachedFromWindow(v: View) = record("view_detached") { state(v, name) }
+            override fun onViewAttachedToWindow(v: View) = changed(v, "view_attached")
+            override fun onViewDetachedFromWindow(v: View) = changed(v, "view_detached")
+            private fun changed(v: View, event: String) {
+                if (FieldDiagnostics.enabled) FieldDiagnostics.record(event, System.identityHashCode(v).toLong(), name.hashCode().toLong())
+                record(event) { state(v, name) }
+            }
         })
     }
 

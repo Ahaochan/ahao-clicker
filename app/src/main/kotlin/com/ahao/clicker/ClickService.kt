@@ -104,6 +104,11 @@ class ClickService : AccessibilityService(), GestureDriver {
 
     private val interruptions = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> FieldDiagnostics.record("screen_off")
+                Intent.ACTION_TIME_CHANGED -> FieldDiagnostics.record("system_time_changed")
+                Intent.ACTION_TIMEZONE_CHANGED -> FieldDiagnostics.record("timezone_changed")
+            }
             traceState("system_broadcast", "action=${intent?.action}")
             stopAll()
         }
@@ -153,6 +158,7 @@ class ClickService : AccessibilityService(), GestureDriver {
             lastInfoElapsed = 0L
             return true
         } catch (error: Exception) {
+            FieldDiagnostics.record("arm_failed")
             if (oneShot.status.phase == RunPhase.WAITING || oneShot.status.phase == RunPhase.RUNNING) stopAll()
             notifyClick(getString(R.string.auto_click_start_failed, error.message ?: getString(R.string.invalid_settings)))
             return false
@@ -280,14 +286,14 @@ class ClickService : AccessibilityService(), GestureDriver {
             val elapsed = SystemClock.elapsedRealtime()
             if (timedMode == TimedMode.ARMED && oneShot.status.phase == RunPhase.WAITING) {
                 val source = timedSource
-                if (source == null || source !== app.timeSync) { stopAll(); return }
+                if (source == null || source !== app.timeSync) { FieldDiagnostics.record("timed_source_changed"); stopAll(); return }
                 if (source.hasFreshSample() && oneShot.rebase(source.reference())) {
                     oneShotTiming = oneShotTiming?.copy(plannedElapsed = oneShot.deadlineElapsed)
                 }
             }
             val now = displayReference().now(elapsed)
             if (elapsed - lastInfoElapsed >= 250) {
-                if (locked() || screenSize() != sizeAtStart) { stopAll(); return }
+                if (locked() || screenSize() != sizeAtStart) { FieldDiagnostics.record("timed_environment_stop"); stopAll(); return }
                 lastInfoElapsed = elapsed
                 if (timedMode == TimedMode.ARMED && oneShot.status.phase !in listOf(RunPhase.WAITING, RunPhase.RUNNING)) {
                     timedMode = TimedMode.RESULT
@@ -590,6 +596,12 @@ class ClickService : AccessibilityService(), GestureDriver {
     }
 
     private fun traceState(event: String, extra: String = "", caller: Boolean = false) {
+        if (FieldDiagnostics.enabled) {
+            val windows = (if (::timedOverlay.isInitialized && timedOverlay.isVisible) 1L else 0L) or
+                (if (::multiPoint.isInitialized && multiPoint.visible) 2L else 0L) or
+                (if (current === this) 4L else 0L)
+            FieldDiagnostics.record(event, System.identityHashCode(this).toLong(), timedMode.ordinal.toLong(), status.phase.ordinal.toLong(), windows)
+        }
         OverlayDiagnostics.record(event) {
             "service=${System.identityHashCode(this)} connected=${current === this} timed=$timedMode " +
                 "phase=${status.phase} timedVisible=${::timedOverlay.isInitialized && timedOverlay.isVisible} " +
@@ -605,6 +617,7 @@ class ClickService : AccessibilityService(), GestureDriver {
         traceState("configuration_changed", "previousDisplay=$lastDisplayKey newDisplay=$key " +
             "orientation=${newConfig.orientation} density=${newConfig.densityDpi}")
         if (key == lastDisplayKey) return
+        FieldDiagnostics.record("physical_display_changed", newConfig.orientation.toLong(), newConfig.densityDpi.toLong())
         lastDisplayKey = key
         stopAll()
         val store = SettingsStore(this)

@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [ValidateSet('check', 'test', 'assemble', 'version')]
-    [string]$Action = 'check'
+    [string]$Action = 'check',
+    [switch]$FieldDiagnostics
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,9 +26,11 @@ $tasks = @(switch ($Action) {
 })
 
 Write-Host "Gradle cache: $cacheRoot"
+$options = @()
+if ($FieldDiagnostics) { $options += '-PfieldDiagnostics=true' }
 Push-Location $projectRoot
 try {
-    & (Join-Path $projectRoot 'gradlew.bat') @tasks
+    & (Join-Path $projectRoot 'gradlew.bat') @options @tasks
     $buildExitCode = $LASTEXITCODE
 } finally {
     Pop-Location

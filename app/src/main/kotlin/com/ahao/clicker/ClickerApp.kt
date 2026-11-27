@@ -4,6 +4,11 @@ import android.app.Application
 import com.ahao.clicker.time.TimeSources
 
 class ClickerApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        FieldDiagnostics.initialize(this)
+    }
+
     val timeSources by lazy { TimeSources() }
     val timeSync get() = timeSources.selected
     private val observers = mutableSetOf<Any>()
@@ -16,6 +21,7 @@ class ClickerApp : Application() {
             observers.remove(owner)
         }
         refreshTimeSources()
+        if (active && FieldDiagnostics.enabled) FieldDiagnostics.record("overlay_sync_source", timeSources.selectedSource.ordinal.toLong())
     }
     fun observeAllTimes(owner: Any, active: Boolean) {
         if (active) comparisonObservers.add(owner) else comparisonObservers.remove(owner)

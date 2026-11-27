@@ -69,7 +69,9 @@ try {
     }
     $port = [int](Get-Content $portFile)
     Invoke-Adb reverse "tcp:$port" "tcp:$port"
-    & ./gradlew.bat -Pacceptance=true :app:assembleDebug :app:assembleDebugAndroidTest :acceptance-target:assembleDebug --offline --no-watch-fs --quiet
+    $fieldArgs = @()
+    if ($Case -eq 'v23_field_capture_timed') { $fieldArgs += '-PfieldDiagnostics=true' }
+    & ./gradlew.bat -Pacceptance=true @fieldArgs :app:assembleDebug :app:assembleDebugAndroidTest :acceptance-target:assembleDebug --offline --no-watch-fs --quiet
     if ($LASTEXITCODE -ne 0) { throw 'Acceptance APK build failed.' }
     if (-not $PhysicalDevice) { Invoke-Adb shell am force-stop com.ahao.clicker }
     Invoke-Adb shell am force-stop com.ahao.clicker.acceptance.target

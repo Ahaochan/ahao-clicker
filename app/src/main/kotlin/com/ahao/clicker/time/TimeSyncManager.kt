@@ -1,6 +1,7 @@
 package com.ahao.clicker.time
 
 import android.os.SystemClock
+import com.ahao.clicker.FieldDiagnostics
 import com.ahao.clicker.core.SyncedTime
 import com.ahao.clicker.core.TimeFormat
 import com.ahao.clicker.core.TimeReference
@@ -103,10 +104,12 @@ class TimeSyncManager : TimeProvider {
             config ?: return
         }
         var client: HttpURLConnection? = null
+        var outcome = 3
+        var rtt = 0L
         try {
             TimingObservation.emit(TimingObservation.SYNC_BEGIN, (source.builtin?.ordinal ?: -1).toLong(), token)
             if (source.builtin != null && source.url.isEmpty()) {
-                synchronizeNtp(source, token)
+                synchronizeNtp(source, token)?.let { rtt = it; outcome = 0 }
                 return
             }
             var sent = SystemClock.elapsedRealtime()
@@ -161,13 +164,20 @@ class TimeSyncManager : TimeProvider {
                     state = SyncState(lastSuccessElapsed = received, rttMillis = received - sent,
                         lastSuccessEpoch = System.currentTimeMillis())
                     TimingObservation.emit(TimingObservation.SYNC_ACCEPT, epoch, sent, received, token)
+                    rtt = received - sent
+                    outcome = 0
                 }
             }
         } catch (error: Exception) {
             TimingObservation.emit(TimingObservation.SYNC_ERROR, token)
-            synchronized(this) { if (token == generation) state = state.copy(syncing = false, failed = true,
-                failure = if (error is java.net.SocketTimeoutException) SyncFailure.TIMEOUT else SyncFailure.NETWORK_OR_SAMPLE) }
+            synchronized(this) { if (token == generation) {
+                val timeout = error is java.net.SocketTimeoutException
+                state = state.copy(syncing = false, failed = true,
+                    failure = if (timeout) SyncFailure.TIMEOUT else SyncFailure.NETWORK_OR_SAMPLE)
+                outcome = if (timeout) 1 else 2
+            } }
         } finally {
+            FieldDiagnostics.sync(source.builtin, outcome, rtt)
             client?.disconnect()
             synchronized(this) {
                 if (connection === client) connection = null
@@ -181,11 +191,11 @@ class TimeSyncManager : TimeProvider {
         }
     }
 
-    private fun synchronizeNtp(source: TimeSourceConfig, token: Long) {
+    private fun synchronizeNtp(source: TimeSourceConfig, token: Long): Long? {
         val requestLookup = AddressLookup()
         val address = requestLookup.use { dns ->
             synchronized(this) {
-                if (token != generation) return
+                if (token != generation) return null
                 lookup = dns
             }
             try { dns.resolve(checkNotNull(source.builtin).host) }
@@ -193,7 +203,7 @@ class TimeSyncManager : TimeProvider {
         }
         DatagramSocket().use { udp ->
             synchronized(this) {
-                if (token != generation) return
+                if (token != generation) return null
                 socket = udp
             }
             try {
@@ -211,10 +221,11 @@ class TimeSyncManager : TimeProvider {
                 val received = SystemClock.elapsedRealtime()
                 val sample = NtpPacket.receive(request, packet.data, packet.length, sent, received, epoch)
                 synchronized(this) {
-                    if (token != generation) return
+                    if (token != generation) return null
                     require(time.accept(sample.epochAtReceipt, received, received))
                     state = SyncState(lastSuccessElapsed = received, rttMillis = received - sent,
                         lastSuccessEpoch = System.currentTimeMillis())
+                    return received - sent
                 }
             } finally { synchronized(this) { if (socket === udp) socket = null } }
         }
