@@ -164,26 +164,20 @@ class MultiPointOverlay(private val service: ClickService, private val toggle: (
     @Suppress("ClickableViewAccessibility")
     private fun drag(handle: View, window: View, layout: WindowManager.LayoutParams, marker: Boolean, moved: () -> Unit) {
         var rawX = 0f; var rawY = 0f; var x = 0; var y = 0; var dragging = false
+        var bounds = DragBounds(0, 0, 0, 0)
         val slop = ViewConfiguration.get(service).scaledTouchSlop
         handle.setOnTouchListener { _, event ->
             if (!editing || playing) return@setOnTouchListener true
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     rawX = event.rawX; rawY = event.rawY; x = layout.x; y = layout.y; dragging = false
+                    bounds = overlayDragBounds(window, if (marker) side / 2 else 0)
                 }
                 MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
                     if (abs(event.rawX - rawX) > slop || abs(event.rawY - rawY) > slop) dragging = true
                     if (dragging) {
-                        val size = screenSize(service)
-                        val bounds = if (marker) null else overlayAvailableBounds(window)
-                        val left = if (marker) -side / 2 else bounds!!.left
-                        val top = if (marker) -side / 2 else bounds!!.top
-                        val right = if (marker) -side / 2 + 1 else size.first - bounds!!.left - bounds.width
-                        val bottom = if (marker) -side / 2 + 1 else size.second - bounds!!.top - bounds.height
-                        layout.x = (x + (event.rawX - rawX).roundToInt()).coerceIn(left,
-                            (size.first - window.width - right).coerceAtLeast(left))
-                        layout.y = (y + (event.rawY - rawY).roundToInt()).coerceIn(top,
-                            (size.second - window.height - bottom).coerceAtLeast(top))
+                        layout.x = (x + (event.rawX - rawX).roundToInt()).coerceIn(bounds.minX, bounds.maxX)
+                        layout.y = (y + (event.rawY - rawY).roundToInt()).coerceIn(bounds.minY, bounds.maxY)
                         manager.updateViewLayout(window, layout)
                     }
                     if (event.actionMasked == MotionEvent.ACTION_UP) {

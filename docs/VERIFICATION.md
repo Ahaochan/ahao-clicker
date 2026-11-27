@@ -2,6 +2,23 @@
 
 更新日期：2026-11-27。下方保留此前 MVP、真机与性能历史记录。
 
+## 网络校时毛刺过滤与定时主线程/IPC 优化（2026-11-27）
+
+- **问题与优化内容**：针对长时间外网校时偶发高 RTT（如既有精度记录中的 `465 ms` 毛刺）拉偏时间参考，以及非 JD GET 来源把首次 DNS/TCP/TLS 建连计入 RTT 的问题，在 `core` 的 `SyncedTime` 为同一来源新增 8 样本 `minRtt` 滑窗异常检测与 `200 ppm` 老化不确定度上界择优，并新增 `acceptAtReceipt` 让 NTP `networkRoundTripMillis` 参与同源过滤（保持高 RTT 有效样本不置来源失败，正常 RTT 下允许冷启动纠正与真实时钟步进）；在 `TimeSyncManager` 将 `client.connect()` 建连后计时扩展到全部 HTTPS 请求并复用单一 `SecureRandom`；在 `ClickService` 缓存系统服务句柄并去掉定时巡检/状态查询中的 `listOf` 临时集合分配；提取共享 `overlayDragBounds` 让 `TimedOverlay` 与 `MultiPointOverlay` 仅在 `ACTION_DOWN` 计算安全边界而非在 `ACTION_MOVE` 逐帧查询窗口度量。
+- **TDD RED 证据**：优化前 `ClockDriftTest` 3 项新增单测在 `:core:test` 中全部失败（95 项完成，3 项失败）；API 37 模拟器运行新增 `v25_sync_spike_protection` 时，500 ms 注入延迟叠加 +400 ms 偏移（`baselineRtt=47`，`spikeRtt=547`）导致干净参考被污染并偏离 `649 ms` 而按预期失败。
+- **标准构建与单测检查**：JDK 17、D 盘 Gradle 缓存（`D:\JetBrains\.gradle`）与仓库 Wrapper 运行 `.\scripts\build.ps1 -Action check` 全部通过：`core` 96 项、app 50 项共 146 项单测 0 失败 0 错误；`lintDebug` 0 错误 0 警告（5 项 Hint）；Debug 与 R8 Release 构建成功，Debug APK SHA-256 为 `ae604a20372543d718c2e88d7963fb29a8e02074c32fa292674be24b14e80441`。
+- **API 37 模拟器验证（`emulator-5554` + 本地回环 TLS `TimeServer`）**：
+  - 核心新增/回归 14 组全数通过：`v25_sync_spike_protection`（`baselineRttMillis=46`，`spikeRttMillis=551` 时参考偏移 `shiftAfterSpikeMillis=0`，随后正常 RTT 下真偏移恢复误差 `51 ms` 且来源未标失败）、`https_time_formats_periodic_failure_recovery`（验证全部 GET/OPTIONS HTTPS 来源在统一 `connect()` 后仍正确采纳有效样本及拒绝 `slow`/`error` 等故障模式）、`v3_jd_options_protocol`、`v9_long_wait_clock_discipline`（验证最后 5 秒锁定与大跳变停止保护仍完整保留）、`v10_completed_clock_resynchronizes`（误差 `-33`/`-24`/`-24 ms`）、`v10_background_clock_recovery`（`-32`/`-15 ms`）、`v10_clock_recovers_after_stall`（`-43 ms`）、`v11_clock_draw_freshness`（120 次采样 `p50=1 ms`、`p95=8 ms`、`max=16 ms`）、`v17_local_timed_click`（目标实际接收 1 次）、`v24_time_card_matches_overlay_clock`（京东最大差值 3 ms、本地最大差值 5 ms）、`v18_sync_request_lifecycle`、`v12_multipoint_overlay`（连点顺序 A,B,C,A,B,C 实际接收与拖动通过）、`v4_floating_play_stop` 与 `v22_timed_start_reminder`（定时播放停止与未启动红字提示、拖动通过）。
+  - 额外尝试的 `v13_overlay_resize` 中，`TimedOverlay` 与 `MultiPointOverlay` 的拖动、放大、缩小、最大系统栏边界校验均通过（`2280..2341` 行），但在末尾第 `2348` 行因本测试先将多点控制条放大到最大化 `(32,147)(888x2040)` 并关闭后直接重开且未重置尺寸偏好，导致新浮窗覆盖默认中心点 `(540,1200)` 而触发既有遮挡防护（`控制条覆盖了目标点`；该行为在代码改动前已复现且本次未改动面板缩放/恢复尺寸或遮挡校验逻辑）。
+- **真机实测（`RK5HHUHICYT45DTK`，Xiaomi `25060RK16C`，Android 16 / SDK 36）**：
+  - 覆盖安装普通 Debug 包（SHA-256 `ae604a20372543d718c2e88d7963fb29a8e02074c32fa292674be24b14e80441`），先备份原有配置，实测结束后已卸载临时测试组件并还原正式 Debug 包与原始配置。
+  - 公网真实源测试（`v3_builtin_source_reachability`、`v3_jd_live_source`）：阿里云 NTP `85 ms`、京东 `OPTIONS` `56 ms`、淘宝 HTTPS `102 ms`、DNS 失败在 `251 ms` 内收敛（本轮网段腾讯云与 Cloudflare 超时）；京东实时校时与卡片毫秒显示 `22:30:55:184(+553)` 通过（RTT `88 ms`）。
+  - 真机回环毛刺与协议测试（免手工重绑的纯校时用例豁免已在 `MvpAcceptance` 补齐）：`v25_sync_spike_protection`（`baselineRttMillis=49`，548 ms 毛刺下偏移 `0 ms`，恢复误差 `26 ms`）、`https_time_formats_periodic_failure_recovery`（`8634 ms`）、`v3_jd_options_protocol`（`8232 ms`）均通过。
+  - R8 优化包 `app-benchmark.apk` 实机基准（用户显式开启无障碍服务后执行，无插桩附加）：
+    - `ClockDriftAcceptance`（20 秒 / 每 2 秒独立京东 `OPTIONS` 对照，11/11 有效、0 误点击）：外部校验 RTT `58..174 ms`，内部参考误差 `-15..+50 ms`，悬浮时钟渲染误差 `-41..+24 ms`，绘制陈旧度 `3..26 ms`，11/11 均在 200 ms 认证边界内。
+    - `TimingAcceptance`（5/5 任务派发并实际收到目标点击，`early=0`，50 ms 超限 `0/5`）：本地调度到派发 `1..2 ms`（P50 `1 ms`）、到 `ACTION_DOWN` `5..35 ms`（P50 `7 ms`，最大 `35 ms`）、到 `onClick` `14..46 ms`（P50 `16 ms`，最大 `46 ms`），活动期总 PSS `81241 KiB`；实测第 1 次拉取 `57 ms` 锚点后，后续 `73`/`67`/`66 ms` 样本持续推进 `lastSuccessElapsed` 且未覆盖 `57 ms` 锚点。
+- **证据与未验证项**：RED/GREEN 报告、真机公网与 R8 实测输出保存在被忽略目录 `.tools/sync-optimization-20261127/`。本次真机 `TimingAcceptance` 仅运行了 5 组短等待小样本与 20 秒时钟对照，**未执行真机数小时长稳态（如 1 小时 P95/P99）压力压测**，不可直接外推为长期满负载保证；`v13_overlay_resize` 第 `2348` 行历史尺寸碰撞问题超出本轮范围未调整。
+
 ## 时间同步卡片与悬浮窗毫秒同步修复（2026-11-27）
 
 - 原因定位：在 `Medium_Phone_API_37.0` 模拟器同屏对照截图（`repro1.png` / `repro2.png`）中，悬浮窗显示 `06:30:22:784` / `06:30:23:685`，而同源京东卡片显示 `06:30:22:688(+193)` / `06:30:23:655(+192)`，分别滞后 96 ms 与 30 ms。根因是 `TimeSyncPanel` 仍使用 100 ms `postDelayed` 预计算文本再触发 `TextView.setText` 重排，而 `ClockFace` 已在 `onDraw` 内现场取时并每 16 ms 请求重绘。

@@ -12,10 +12,13 @@ import androidx.core.view.WindowInsetsCompat
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal data class DragBounds(val minX: Int, val maxX: Int, val minY: Int, val maxY: Int)
+
 internal fun overlayAvailableBounds(window: View): OverlayRect {
-    val size = screenSize(window.context)
+    val manager = window.context.getSystemService(WindowManager::class.java)
+    val size = screenSize(manager)
     val safe = if (android.os.Build.VERSION.SDK_INT >= 30) {
-        val insets = window.context.getSystemService(WindowManager::class.java).maximumWindowMetrics.windowInsets
+        val insets = manager.maximumWindowMetrics.windowInsets
             .getInsetsIgnoringVisibility(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
         androidx.core.graphics.Insets.of(insets.left, insets.top, insets.right, insets.bottom)
     } else ViewCompat.getRootWindowInsets(window)?.getInsetsIgnoringVisibility(
@@ -23,6 +26,18 @@ internal fun overlayAvailableBounds(window: View): OverlayRect {
     val left = safe?.left ?: 0; val top = safe?.top ?: 0
     return OverlayRect(left, top, (size.first - left - (safe?.right ?: 0)).coerceAtLeast(1),
         (size.second - top - (safe?.bottom ?: 0)).coerceAtLeast(1))
+}
+
+internal fun overlayDragBounds(window: View, markerHalf: Int): DragBounds {
+    if (markerHalf > 0) {
+        val size = screenSize(window.context)
+        val min = -markerHalf
+        return DragBounds(min, (size.first - window.width + markerHalf - 1).coerceAtLeast(min),
+            min, (size.second - window.height + markerHalf - 1).coerceAtLeast(min))
+    }
+    val bounds = overlayAvailableBounds(window)
+    return DragBounds(bounds.left, (bounds.left + bounds.width - window.width).coerceAtLeast(bounds.left),
+        bounds.top, (bounds.top + bounds.height - window.height).coerceAtLeast(bounds.top))
 }
 
 /** Limits the initial height, but respects an explicit user resize. Header/footer never scroll. */

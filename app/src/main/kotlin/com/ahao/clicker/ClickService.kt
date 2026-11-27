@@ -65,8 +65,12 @@ class ClickService : AccessibilityService(), GestureDriver {
     private var registered = false
     private var lastDisplayKey = ""
     private val app get() = application as ClickerApp
-    val hasActiveTask: Boolean get() = recording || (::multiPoint.isInitialized && multiPoint.active) || timedMode in listOf(TimedMode.ARMED, TimedMode.PREPARED) ||
-        runner.status.phase in listOf(RunPhase.WAITING, RunPhase.RUNNING)
+    private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
+    private val power by lazy { getSystemService(android.os.PowerManager::class.java) }
+    private val windowManager by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
+    private fun RunPhase.isActive() = this == RunPhase.WAITING || this == RunPhase.RUNNING
+    val hasActiveTask: Boolean get() = recording || (::multiPoint.isInitialized && multiPoint.active) ||
+        timedMode == TimedMode.ARMED || timedMode == TimedMode.PREPARED || runner.status.phase.isActive()
     val taskReference: TimeReference? get() = if (timedMode == TimedMode.ARMED) oneShot.reference else null
     val oneShotStatus get() = oneShot.status
     val oneShotArmedElapsed get() = oneShot.armedElapsed
@@ -295,7 +299,7 @@ class ClickService : AccessibilityService(), GestureDriver {
             if (elapsed - lastInfoElapsed >= 250) {
                 if (locked() || screenSize() != sizeAtStart) { FieldDiagnostics.record("timed_environment_stop"); stopAll(); return }
                 lastInfoElapsed = elapsed
-                if (timedMode == TimedMode.ARMED && oneShot.status.phase !in listOf(RunPhase.WAITING, RunPhase.RUNNING)) {
+                if (timedMode == TimedMode.ARMED && !oneShot.status.phase.isActive()) {
                     timedMode = TimedMode.RESULT
                     timedOverlay.setPlaying(false)
                     notifyClick(if (oneShot.status.phase == RunPhase.COMPLETED) getString(R.string.click_completed) else statusText())
@@ -587,13 +591,8 @@ class ClickService : AccessibilityService(), GestureDriver {
         RunPhase.FAILED -> getString(R.string.status_failed)
     }
 
-    private fun locked() = getSystemService(KeyguardManager::class.java).isKeyguardLocked ||
-        !getSystemService(android.os.PowerManager::class.java).isInteractive
-    private fun screenSize(): Pair<Int, Int> {
-        @Suppress("DEPRECATION")
-        val point = android.graphics.Point().also { (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealSize(it) }
-        return point.x to point.y
-    }
+    private fun locked() = keyguard.isKeyguardLocked || !power.isInteractive
+    private fun screenSize(): Pair<Int, Int> = screenSize(windowManager)
 
     private fun traceState(event: String, extra: String = "", caller: Boolean = false) {
         if (FieldDiagnostics.enabled) {

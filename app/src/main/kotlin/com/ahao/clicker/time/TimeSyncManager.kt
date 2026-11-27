@@ -27,6 +27,7 @@ class TimeSyncManager : TimeProvider {
             setKeepAliveTime(30, TimeUnit.SECONDS)
             allowCoreThreadTimeOut(true)
         }
+        private val secureRandom = java.security.SecureRandom()
     }
     private var scheduled: ScheduledFuture<*>? = null
     private var config: TimeSourceConfig? = null
@@ -112,7 +113,6 @@ class TimeSyncManager : TimeProvider {
                 synchronizeNtp(source, token)?.let { rtt = it; outcome = 0 }
                 return
             }
-            var sent = SystemClock.elapsedRealtime()
             val headerTime = source.format == TimeFormat.JD_REQUEST_ID
             val url = if (source.builtin == null || headerTime) source.url else source.url +
                 (if ('?' in source.url) "&" else "?") + "_=" + SystemClock.elapsedRealtimeNanos()
@@ -128,13 +128,11 @@ class TimeSyncManager : TimeProvider {
             client.useCaches = false
             client.setRequestProperty("Cache-Control", "no-cache, no-store")
             client.setRequestProperty("User-Agent", "AhaoClicker/0.2 Android")
-            if (headerTime) {
-                // Android prepares the connection here; measure the bodyless request after TLS setup.
-                TimingObservation.emit(TimingObservation.SYNC_CONNECT_BEGIN)
-                client.connect()
-                TimingObservation.emit(TimingObservation.SYNC_CONNECT_END)
-                sent = SystemClock.elapsedRealtime()
-            }
+            // Pre-establish TCP/TLS before timing the request for every HTTPS source.
+            TimingObservation.emit(TimingObservation.SYNC_CONNECT_BEGIN)
+            client.connect()
+            TimingObservation.emit(TimingObservation.SYNC_CONNECT_END)
+            val sent = SystemClock.elapsedRealtime()
             require(client.responseCode in 200..299)
             require((client.getHeaderField("Age")?.toLongOrNull() ?: 0) == 0L)
             val body = if (source.format == TimeFormat.HTTP_DATE || headerTime) "" else {
@@ -212,7 +210,7 @@ class TimeSyncManager : TimeProvider {
                 val epoch = System.currentTimeMillis()
                 val request = NtpPacket.request(epoch)
                 // Preserve the seconds part, randomize fractional bits for response correlation.
-                val nonce = ByteArray(4).also { java.security.SecureRandom().nextBytes(it) }
+                val nonce = ByteArray(4).also { secureRandom.nextBytes(it) }
                 nonce.copyInto(request, 44)
                 val sent = SystemClock.elapsedRealtime()
                 udp.send(DatagramPacket(request, request.size))
@@ -222,7 +220,7 @@ class TimeSyncManager : TimeProvider {
                 val sample = NtpPacket.receive(request, packet.data, packet.length, sent, received, epoch)
                 synchronized(this) {
                     if (token != generation) return null
-                    require(time.accept(sample.epochAtReceipt, received, received))
+                    require(time.acceptAtReceipt(sample.epochAtReceipt, sample.networkRoundTripMillis, received))
                     state = SyncState(lastSuccessElapsed = received, rttMillis = received - sent,
                         lastSuccessEpoch = System.currentTimeMillis())
                     return received - sent

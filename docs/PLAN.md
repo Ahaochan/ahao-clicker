@@ -2,6 +2,13 @@
 
 更新日期：2026-11-27。
 
+## 已完成：优化网络校时稳定性与定时主线程开销
+
+- [x] TDD 先覆盖同源高 RTT 毛刺不覆盖低 RTT 锚点、冷启动毛刺恢复、短窗突发择优、真实时钟步进/长期老化切换，以及本地端延迟抖动注入测试并确认旧版 RED 失败（`ClockDriftTest` 3 项新增单测失败，`v25_sync_spike_protection` 547 ms 延迟导致参考偏移 649 ms）。
+- [x] 在 `core` 的 `SyncedTime` 实现同源 8 样本滑窗 `minRtt` 异常过滤与基于 `200 ppm` 老化上界的不确定度择优，并为 NTP 提供 `acceptAtReceipt` 保留真实 `networkRoundTripMillis` 参与同源过滤；不跨源混合、保留最后 5 秒锁定与大跳变保护，不改动 1s/60s 最短请求间隔，高 RTT 有效样本不置来源失败。
+- [x] 在 `app` 为全部 HTTPS 来源统一在 `connect()` 建连后记录发送基点（剔除 GET 来源冷启动 DNS/TCP/TLS 握手耗时），复用静态 `SecureRandom`；在 `ClickService` 缓存系统服务与活动状态检查以消除定时巡检期间 `listOf` 分配，提取 `overlayDragBounds` 并在 `ACTION_DOWN` 缓存拖动约束范围。
+- [x] 通过核心/应用单测（core 96 项、app 50 项，共 146 项）、Lint（0 错误 0 警告 5 提示）、Debug/Release 构建、API 37 模拟器 14 组回归以及真机 `25060RK16C` 验证（公网可达性与京东实时显示、本地 `v25` 抗毛刺/协议 3 组、R8 `ClockDriftAcceptance` 11/11 与 `TimingAcceptance` 5/5 实机定时送达），更新 `AGENTS.md`、`FEATURES.md`、`PLAN.md` 与 `VERIFICATION.md` 并清理临时测试状态。
+
 ## 已完成：修复时间同步卡片与悬浮窗毫秒不一致
 
 - [x] 复现原因：悬浮窗 `ClockFace` 在 `onDraw` 内现场取时并以 16 ms 请求重绘，而时间同步卡片 `TimeSyncPanel` 仍使用 100 ms 定时器预计算文本再调用 `TextView.setText`（且未与浮窗同帧对齐），导致截图及实时对照时卡片滞后浮窗数十至百余毫秒（实测截图相差 30～96 ms）。

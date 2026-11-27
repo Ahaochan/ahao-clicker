@@ -48,18 +48,73 @@ data class TimeReference(val epochMillis: Long, val elapsedMillis: Long, val syn
     fun now(elapsed: Long): Long = epochMillis + (elapsed - elapsedMillis)
 }
 
-/** RTT midpoint estimate; timestamps are estimates, not a hard-real-time clock guarantee. */
+/** RTT midpoint estimate with spike filtering and drift-bounded anchor selection. */
 class SyncedTime {
     @Volatile private var reference: TimeReference? = null
-    fun reset() { reference = null }
+    private var activeRtt = 0L
+    private val recentRtts = LongArray(RTT_WINDOW_SIZE)
+    private var rttCount = 0
+    private var rttCursor = 0
 
-    fun accept(serverEpochMillis: Long, sentElapsed: Long, receivedElapsed: Long): Boolean {
+    @Synchronized fun reset() {
+        reference = null
+        activeRtt = 0L
+        rttCount = 0
+        rttCursor = 0
+    }
+
+    @Synchronized fun accept(serverEpochMillis: Long, sentElapsed: Long, receivedElapsed: Long): Boolean {
         val rtt = receivedElapsed - sentElapsed
-        if (serverEpochMillis !in 1..253_402_300_799_999 || sentElapsed < 0 || rtt !in 0..2_000) return false
-        reference = TimeReference(serverEpochMillis, sentElapsed + rtt / 2, true)
+        if (sentElapsed < 0 || rtt !in 0..MAX_RTT_MILLIS) return false
+        return acceptAtAnchor(serverEpochMillis, sentElapsed + rtt / 2, receivedElapsed, rtt)
+    }
+
+    /** NTP already interpolates network delay onto receipt time; keep its true network RTT for filtering. */
+    @Synchronized fun acceptAtReceipt(serverEpochMillis: Long, networkRttMillis: Long, receivedElapsed: Long): Boolean {
+        if (receivedElapsed < 0 || networkRttMillis !in 0..MAX_RTT_MILLIS) return false
+        return acceptAtAnchor(serverEpochMillis, receivedElapsed, receivedElapsed, networkRttMillis)
+    }
+
+    private fun acceptAtAnchor(serverEpochMillis: Long, anchorElapsed: Long, receivedElapsed: Long, rtt: Long): Boolean {
+        if (serverEpochMillis !in 1..253_402_300_799_999) return false
+        recentRtts[rttCursor] = rtt
+        rttCursor = (rttCursor + 1) % recentRtts.size
+        if (rttCount < recentRtts.size) rttCount++
+        var minRtt = rtt
+        for (i in 0 until rttCount) if (recentRtts[i] < minRtt) minRtt = recentRtts[i]
+
+        val current = reference
+        val candidate = TimeReference(serverEpochMillis, anchorElapsed, true)
+        if (current == null) {
+            reference = candidate
+            activeRtt = rtt
+            return true
+        }
+        val age = (receivedElapsed - current.elapsedMillis).coerceAtLeast(0L)
+        val activeBound = activeRtt / 2 + age * MAX_DRIFT_PPM / 1_000_000L
+        val newHalf = rtt / 2
+        val outlierThreshold = maxOf(minRtt * 2, minRtt + SPIKE_MARGIN_MILLIS, MIN_OUTLIER_RTT_MILLIS)
+        val isOutlier = rtt > outlierThreshold
+        if (isOutlier && activeBound <= newHalf) return true
+        val stepMillis = kotlin.math.abs(candidate.now(receivedElapsed) - current.now(receivedElapsed))
+        if (rtt <= activeRtt || newHalf <= activeBound ||
+            (!isOutlier && stepMillis > newHalf + activeRtt / 2 + STEP_GUARD_MILLIS)
+        ) {
+            reference = candidate
+            activeRtt = rtt
+        }
         return true
     }
 
     fun snapshot(elapsed: Long, deviceEpoch: Long): TimeReference =
         reference ?: TimeReference(deviceEpoch, elapsed, false)
+
+    private companion object {
+        const val RTT_WINDOW_SIZE = 8
+        const val MAX_RTT_MILLIS = 2_000L
+        const val MAX_DRIFT_PPM = 200L
+        const val SPIKE_MARGIN_MILLIS = 80L
+        const val MIN_OUTLIER_RTT_MILLIS = 100L
+        const val STEP_GUARD_MILLIS = 50L
+    }
 }

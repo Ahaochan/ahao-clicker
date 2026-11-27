@@ -94,7 +94,8 @@ class MvpAcceptance : Instrumentation() {
             case("permission_and_disclosure") { permissionAndDisclosure() }
             case("https_time_formats_periodic_failure_recovery") { timeSources() }
             case("v3_jd_options_protocol") { jdOptions() }
-            if (options.getString("only") !in setOf("physical_pages", "v3_builtin_source_reachability", "v3_jd_live_source")) serviceEnabled(true)
+            if (options.getString("only") !in setOf("physical_pages", "v3_builtin_source_reachability", "v3_jd_live_source",
+                    "v25_sync_spike_protection", "https_time_formats_periodic_failure_recovery", "v3_jd_options_protocol")) serviceEnabled(true)
             case("v7_two_step_entries") { twoStepEntries() }
             case("v12_multipoint_overlay") { multiPointOverlay() }
             case("v13_overlay_resize") { overlayResize() }
@@ -130,6 +131,7 @@ class MvpAcceptance : Instrumentation() {
             case("v10_clock_recovers_after_stall") { clockRecoversAfterStall() }
             case("v11_clock_draw_freshness") { clockDrawFreshness() }
             case("v24_time_card_matches_overlay_clock") { timeCardMatchesOverlayClock() }
+            case("v25_sync_spike_protection") { syncSpikeProtection() }
             case("single_point_count_and_start_time") { singlePoint() }
             case("deadline_limits_count") { deadline() }
             case("actual_recording_and_multistep_replay") { recordingAndReplay() }
@@ -2674,6 +2676,47 @@ class MvpAcceptance : Instrumentation() {
             check(localAbsMax <= 10) { "LOCAL card differed from ClockFace by ${localAbsMax}ms: $localDiffs" }
         } finally {
             ui { ClickService.current?.stopAll(); activity.findViewById<android.widget.RadioButton>(R.id.tab_click).performClick() }
+            request("/control?mode=good&offset=5000")
+        }
+    }
+
+    private fun syncSpikeProtection() {
+        val manager = TimeSyncManager()
+        val config = TimeSourceConfig(base + "/millis", TimeFormat.JSON_MILLIS, "data.timestamp", 1_000)
+        try {
+            request("/control?mode=good&offset=0")
+            manager.syncNow(config, false)
+            await("Initial baseline sync failed") { manager.reference().synced && !manager.state.syncing }
+            val baselineRtt = manager.state.rttMillis
+            val cleanAnchor = manager.reference()
+
+            // Inject a 500ms RTT spike shifted by +400ms: sync succeeds (not failed), but spike must not corrupt clean anchor.
+            request("/control?mode=delayed&offset=400")
+            val beforeSpike = manager.state.lastSuccessElapsed
+            manager.syncNow(config, false)
+            await("Spike request did not finish", 6_000) { manager.state.lastSuccessElapsed > beforeSpike && !manager.state.syncing }
+            check(!manager.state.failed) { "Valid high-RTT sample should not mark source as failed" }
+            val spikeRtt = manager.state.rttMillis
+            check(spikeRtt >= 450) { "Expected delayed fixture RTT >= 450ms, got $spikeRtt" }
+            val afterSpike = manager.reference()
+            val shiftFromClean = kotlin.math.abs(afterSpike.now(SystemClock.elapsedRealtime()) - cleanAnchor.now(SystemClock.elapsedRealtime()))
+            check(shiftFromClean < 50) { "High-RTT spike corrupted clean reference by ${shiftFromClean}ms (baselineRtt=$baselineRtt, spikeRtt=$spikeRtt)" }
+
+            // Normal RTT with genuine +400ms clock step must recover immediately.
+            request("/control?mode=good&offset=400")
+            val beforeRecovery = manager.state.lastSuccessElapsed
+            manager.syncNow(config, false)
+            await("Normal-RTT recovery did not finish") { manager.state.lastSuccessElapsed > beforeRecovery && !manager.state.syncing }
+            val expected = request("/millis").getJSONObject("data").getLong("timestamp")
+            val error = kotlin.math.abs(manager.reference().now(SystemClock.elapsedRealtime()) - expected)
+            check(error < 150) { "Normal-RTT sample failed to track genuine server offset: error=${error}ms" }
+            evidence.put("syncSpikeProtection", JSONObject()
+                .put("baselineRttMillis", baselineRtt)
+                .put("spikeRttMillis", spikeRtt)
+                .put("shiftAfterSpikeMillis", shiftFromClean)
+                .put("recoveryErrorMillis", error))
+        } finally {
+            manager.pause()
             request("/control?mode=good&offset=5000")
         }
     }

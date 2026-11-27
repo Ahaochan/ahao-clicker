@@ -250,26 +250,17 @@ class TimedOverlay(private val service: ClickService, private val toggleClick: (
     @Suppress("ClickableViewAccessibility")
     private fun drag(handle: View, window: View, params: WindowManager.LayoutParams, changed: (Boolean) -> Unit) {
         var startX = 0f; var startY = 0f; var px = 0; var py = 0
+        var bounds = DragBounds(0, 0, 0, 0)
         handle.setOnTouchListener { _, event ->
             if (!draggable && window !== marker) return@setOnTouchListener true
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { startX = event.rawX; startY = event.rawY; px = params.x; py = params.y }
+                MotionEvent.ACTION_DOWN -> {
+                    startX = event.rawX; startY = event.rawY; px = params.x; py = params.y
+                    bounds = overlayDragBounds(window, if (window === marker) side / 2 else 0)
+                }
                 MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
-                    val size = screenSize(service)
-                    val half = if (window === marker) side / 2 else 0
-                    val safe = if (android.os.Build.VERSION.SDK_INT >= 30) {
-                        val insets = manager.maximumWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
-                            android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
-                        androidx.core.graphics.Insets.of(insets.left, insets.top, insets.right, insets.bottom)
-                    } else androidx.core.view.ViewCompat.getRootWindowInsets(window)?.getInsets(
-                        androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
-                    val left = if (half == 0) safe?.left ?: 0 else -half
-                    val top = if (half == 0) safe?.top ?: 0 else -half
-                    val right = if (half == 0) safe?.right ?: 0 else -half
-                    val bottom = if (half == 0) safe?.bottom ?: 0 else -half
-                    val edge = if (window === marker) 1 else 0
-                    params.x = (px + (event.rawX - startX).roundToInt()).coerceIn(left, (size.first - window.width - right - edge).coerceAtLeast(left))
-                    params.y = (py + (event.rawY - startY).roundToInt()).coerceIn(top, (size.second - window.height - bottom - edge).coerceAtLeast(top))
+                    params.x = (px + (event.rawX - startX).roundToInt()).coerceIn(bounds.minX, bounds.maxX)
+                    params.y = (py + (event.rawY - startY).roundToInt()).coerceIn(bounds.minY, bounds.maxY)
                     manager.updateViewLayout(window, params)
                     val finished = event.actionMasked == MotionEvent.ACTION_UP
                     window.postOnAnimation {
@@ -381,9 +372,17 @@ internal class ClockFace(context: android.content.Context, private val readTime:
     }
 }
 
-@Suppress("DEPRECATION")
-fun screenSize(context: android.content.Context): Pair<Int, Int> {
+fun screenSize(context: android.content.Context): Pair<Int, Int> =
+    screenSize(context.getSystemService(WindowManager::class.java))
+
+internal fun screenSize(manager: WindowManager): Pair<Int, Int> {
+    if (android.os.Build.VERSION.SDK_INT >= 30) {
+        val bounds = manager.maximumWindowMetrics.bounds
+        return bounds.width() to bounds.height()
+    }
+    @Suppress("DEPRECATION")
     val point = android.graphics.Point()
-    context.getSystemService(WindowManager::class.java).defaultDisplay.getRealSize(point)
+    @Suppress("DEPRECATION")
+    manager.defaultDisplay.getRealSize(point)
     return point.x to point.y
 }
